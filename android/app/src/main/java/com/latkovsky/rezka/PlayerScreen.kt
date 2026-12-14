@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
@@ -68,8 +69,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -78,6 +84,20 @@ import com.latkovsky.rezka.core.Episode
 import com.latkovsky.rezka.core.Translator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.io.File
+
+private object PlayerStreamCache {
+    @Volatile
+    private var instance: Cache? = null
+
+    fun get(context: android.content.Context): Cache = instance ?: synchronized(this) {
+        instance ?: SimpleCache(
+            File(context.cacheDir, "video-segments"),
+            LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L),
+            StandaloneDatabaseProvider(context.applicationContext),
+        ).also { instance = it }
+    }
+}
 
 private const val PLAYER_UA =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -130,7 +150,6 @@ private enum class PlayerMenu {
     EPISODE,
 }
 
-@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     qualities: List<Quality>,
@@ -170,7 +189,11 @@ fun PlayerScreen(
             )
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(20_000)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSource)
+        val cacheDataSource = CacheDataSource.Factory()
+            .setCache(PlayerStreamCache.get(context))
+            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(context, dataSource))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSource)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
@@ -316,6 +339,11 @@ fun PlayerScreen(
                     .align(if (feedback.startsWith("−")) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(horizontal = 42.dp, vertical = 16.dp)
                     .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)),
+                        RoundedCornerShape(18.dp),
+                    )
                     .padding(horizontal = 18.dp, vertical = 12.dp),
             )
         }
@@ -326,6 +354,11 @@ fun PlayerScreen(
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)),
+                        RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                    )
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -498,7 +531,18 @@ fun PlayerScreen(
             Row(
                 Modifier
                     .align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.24f), RoundedCornerShape(32.dp))
+                    .background(Color.Black.copy(alpha = 0.34f), RoundedCornerShape(32.dp))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                playerAccent.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.08f),
+                            ),
+                        ),
+                        RoundedCornerShape(32.dp),
+                    )
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -570,6 +614,11 @@ fun PlayerScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))),
+                        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    )
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -621,10 +670,20 @@ fun PlayerScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "Если сеть блокирует видео-CDN — включите VPN и попробуйте снова.",
+                    "Проверьте интернет-соединение или попробуйте другое качество.",
                     color = Color.White.copy(alpha = 0.55f),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                TextButton(
+                    onClick = {
+                        error = null
+                        player.seekTo(currentPosition.coerceAtLeast(0L))
+                        player.prepare()
+                        player.play()
+                    },
+                ) {
+                    Text("Повторить", color = playerAccent)
+                }
             }
         }
     }

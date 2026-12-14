@@ -129,41 +129,11 @@ impl Client {
     }
 
     pub fn category_page(&self, kind: String, page: u32) -> Result<Vec<Card>, CoreError> {
-        let is_doramas = kind == "doramas";
-        if is_doramas {
-            let first_source_page = page.saturating_sub(1).saturating_mul(5) + 1;
-            let mut cards = Vec::new();
-            let mut source_page = first_source_page;
-            let mut scanned_pages = 0;
-            while scanned_pages < 20 && cards.len() < 24 {
-                let url = if source_page == 1 {
-                    format!("{}/series/", http::BASE)
-                } else {
-                    format!("{}/series/page/{source_page}/", http::BASE)
-                };
-                let page_cards = self.load_cards(&url)?;
-                if page_cards.is_empty() {
-                    break;
-                }
-                cards.extend(page_cards.into_iter().filter(catalog::is_dorama));
-                source_page += 1;
-                scanned_pages += 1;
-            }
-            return Ok(cards);
+        if kind == "doramas" {
+            let page_cards = self.load_cards(&category_url("series", page))?;
+            return self.korean_series_cards(page_cards);
         }
-        let section = match kind.as_str() {
-            "films" => "films",
-            "series" => "series",
-            "cartoons" => "cartoons",
-            "anime" => "animation",
-            _ => "films",
-        };
-        let url = if page <= 1 {
-            format!("{}/{section}/", http::BASE)
-        } else {
-            format!("{}/{section}/page/{page}/", http::BASE)
-        };
-        self.load_cards(&url)
+        self.load_cards(&category_url(&kind, page))
     }
 
     pub fn search(&self, query: String) -> Result<Vec<Card>, CoreError> {
@@ -216,11 +186,76 @@ impl Client {
     }
 }
 
+fn category_url(kind: &str, page: u32) -> String {
+    let section = match kind {
+        "films" => "films",
+        "series" => "series",
+        "cartoons" => "cartoons",
+        "anime" => "animation",
+        "doramas" => "series",
+        _ => "films",
+    };
+    if page <= 1 {
+        format!("{}/{section}/", http::BASE)
+    } else {
+        format!("{}/{section}/page/{page}/", http::BASE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::category_url;
+
+    #[test]
+    fn doramas_use_the_series_category() {
+        assert_eq!(category_url("doramas", 1), "https://rezka.fi/series/");
+        assert_eq!(category_url("doramas", 2), "https://rezka.fi/series/page/2/");
+    }
+}
+
 impl Client {
     fn load_cards(&self, url: &str) -> Result<Vec<Card>, CoreError> {
         let html = self.http.get_html(url)?;
         guard_login(&html)?;
         Ok(catalog::parse_cards(&html))
+    }
+
+    fn korean_series_cards(&self, source_cards: Vec<Card>) -> Result<Vec<Card>, CoreError> {
+        let mut korean_cards = Vec::new();
+        for batch in source_cards.iter().take(12).collect::<Vec<_>>().chunks(4) {
+            let details = std::thread::scope(|scope| {
+                let handles = batch
+                    .iter()
+                    .map(|card| {
+                        let card = (*card).clone();
+                        scope.spawn(move || {
+                            if catalog::is_dorama(&card) {
+                                return Ok((card.clone(), card.info.clone()));
+                            }
+                            let detail = self.open(card.path.clone())?;
+                            Ok((card, detail.info))
+                        })
+                    })
+                    .collect::<Vec<_>>();
+
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().map_err(|_| CoreError::Parse {
+                            msg: "не удалось проверить страну сериала".to_string(),
+                        })?
+                    })
+                    .collect::<Result<Vec<_>, CoreError>>()
+            })?;
+
+            for (mut card, info) in details {
+                if catalog::is_korean_series_info(&info) {
+                    card.info = info;
+                    korean_cards.push(card);
+                }
+            }
+        }
+        Ok(korean_cards)
     }
 
     fn series_streams(

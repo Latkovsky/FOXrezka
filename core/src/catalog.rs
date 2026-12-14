@@ -31,51 +31,23 @@ pub fn parse_homepage_cards(html: &str) -> Vec<Card> {
     parse_cards_filtered(html, None)
 }
 
-pub fn is_dorama(card: &Card) -> bool {
-    if !card.path.contains("/series/") {
-        return false;
-    }
-    if card.kind == "doramas" {
-        return true;
-    }
-    let info = card.info.to_lowercase();
+pub fn is_korean_series_info(info: &str) -> bool {
+    let info = info.to_lowercase();
     [
         "корея",
-        "япония",
-        "китай",
-        "кнр",
-        "южная корея",
-        "юж. корея",
-        "яп.",
-        "кит.",
-        "тайвань",
-        "гонконг",
-        "таиланд",
-        "тай.",
-        "вьетнам",
-        "филиппины",
-        "индонезия",
-        "сингапур",
-        "малайзия",
-        "индия",
-        "непал",
-        "пакистан",
+        "корей",
         "south korea",
+        "southkorea",
         "republic of korea",
-        "japan",
-        "china",
-        "prc",
-        "taiwan",
-        "hong kong",
-        "thailand",
-        "vietnam",
-        "philippines",
-        "indonesia",
-        "singapore",
-        "malaysia",
+        "korea",
+        "한국",
     ]
     .iter()
     .any(|country| info.contains(country))
+}
+
+pub fn is_dorama(card: &Card) -> bool {
+    card.path.contains("/series/") && is_korean_series_info(&card.info)
 }
 
 fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
@@ -134,8 +106,16 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
         let id = item.value().attr("data-id").unwrap_or_default().to_string();
         let poster = item
             .select(&img_sel)
-            .next()
-            .and_then(|i| i.value().attr("src"))
+            .find_map(|image| {
+                ["data-src", "data-original", "data-lazy-src", "src"]
+                    .iter()
+                    .filter_map(|attribute| image.value().attr(attribute))
+                    .find(|value| {
+                        !value.trim().is_empty()
+                            && !value.starts_with("data:image/")
+                            && !value.ends_with("blank.gif")
+                    })
+            })
             .unwrap_or_default()
             .to_string();
         let title = item
@@ -147,7 +127,17 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
             .select(&misc_sel)
             .next()
             .map(|d| d.text().collect::<String>().trim().to_string())
-            .unwrap_or_default();
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| {
+                let text = item
+                    .text()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                text.strip_prefix(&title).unwrap_or_default().trim().to_string()
+            });
 
         cards.push(Card {
             id,
@@ -163,7 +153,7 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_dorama, parse_cards, parse_homepage_cards};
+    use super::{is_dorama, is_korean_series_info, parse_cards, parse_homepage_cards};
 
     #[test]
     fn homepage_cards_include_films_and_series_in_source_order() {
@@ -198,35 +188,58 @@ mod tests {
     }
 
     #[test]
-    fn dorama_filter_keeps_asian_series_and_excludes_drama_films() {
+    fn card_parser_prefers_lazy_poster_url_over_placeholder() {
         let html = r#"
-            <div class="b-content__inline_item" data-id="1" data-url="/films/drama/">
-                <span class="cat films"></span>
-                <div class="b-content__inline_item-link"><a>Драма</a></div>
-                <div class="misc">2025, США, Драмы</div>
-            </div>
-            <div class="b-content__inline_item" data-id="2" data-url="/series/korean/">
-                <span class="cat series"></span>
-                <div class="b-content__inline_item-link"><a>Корейский сериал</a></div>
-                <div class="misc">2025, Южная Корея, Драмы</div>
-            </div>
-            <div class="b-content__inline_item" data-id="3" data-url="/series/japanese/">
-                <span class="cat series"></span>
-                <div class="b-content__inline_item-link"><a>Японский сериал</a></div>
-                <div class="misc">2025, Япония</div>
-            </div>
-            <div class="b-content__inline_item" data-id="4" data-url="/series/dorama-tagged/">
-                <span class="cat series dorama"></span>
-                <div class="b-content__inline_item-link"><a>Сериал с меткой дорамы</a></div>
-                <div class="misc">2025, Драма</div>
+            <div class="b-content__inline_item" data-id="5" data-url="/films/poster/">
+                <img src="/templates/hdrezka/images/blank.gif"
+                     data-src="https://statichdrezka.ac/i/poster.jpg">
+                <div class="b-content__inline_item-link"><a>Постер</a></div>
             </div>
         "#;
         let cards = parse_cards(html);
-        let doramas: Vec<_> = cards.iter().filter(|card| is_dorama(card)).collect();
+        assert_eq!(
+            cards.first().map(|card| card.poster.as_str()),
+            Some("https://statichdrezka.ac/i/poster.jpg")
+        );
+    }
 
-        assert_eq!(doramas.len(), 3);
-        assert_eq!(doramas[0].title, "Корейский сериал");
-        assert_eq!(doramas[1].title, "Японский сериал");
-        assert_eq!(doramas[2].title, "Сериал с меткой дорамы");
+    #[test]
+    fn doramas_are_korean_series_not_drama_genre_or_films() {
+        let html = r#"
+            <div class="b-content__inline_item" data-id="1" data-url="/series/korean/">
+                <span class="cat series"></span>
+                <div class="b-content__inline_item-link"><a>Корейский сериал</a></div>
+                <div class="misc">2025, Южная Корея</div>
+            </div>
+            <div class="b-content__inline_item" data-id="2" data-url="/series/us-drama/">
+                <span class="cat series"></span>
+                <div class="b-content__inline_item-link"><a>Американская драма</a></div>
+                <div class="misc">2025, США, Драма</div>
+            </div>
+            <div class="b-content__inline_item" data-id="3" data-url="/series/korea-without-misc/">
+                <span class="cat series"></span>
+                <div class="b-content__inline_item-link">
+                    <a>Сериал</a><span>2025, Южная Корея</span>
+                </div>
+            </div>
+            <div class="b-content__inline_item" data-id="4" data-url="/films/korean/">
+                <span class="cat films"></span>
+                <div class="b-content__inline_item-link"><a>Корейский фильм</a></div>
+                <div class="misc">2025, Корея</div>
+            </div>
+        "#;
+        let cards = parse_cards(html);
+
+        assert!(is_dorama(&cards[0]));
+        assert!(!is_dorama(&cards[1]));
+        assert!(is_dorama(&cards[2]));
+        assert!(!is_dorama(&cards[3]));
+    }
+
+    #[test]
+    fn korean_country_marker_is_found_in_detail_metadata() {
+        assert!(is_korean_series_info("2025 • Южная Корея • Драма • 60 мин."));
+        assert!(is_korean_series_info("South Korea"));
+        assert!(!is_korean_series_info("США • Драма"));
     }
 }

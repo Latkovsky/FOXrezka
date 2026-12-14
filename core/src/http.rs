@@ -88,15 +88,22 @@ impl Http {
     }
 
     pub fn get(&self, url: &str) -> Result<Response, CoreError> {
-        let mut req = self.client.get(url);
-        if let Some(cookies) = self.cookie_header() {
-            req = req.header(COOKIE, cookies);
+        for attempt in 0..3 {
+            let mut req = self.client.get(url);
+            if let Some(cookies) = self.cookie_header() {
+                req = req.header(COOKIE, cookies);
+            }
+            if let Some(referer) = url_referer(url) {
+                req = req.header(REFERER, referer);
+            }
+            let resp = req.send().map_err(net)?;
+            if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE && attempt < 2 {
+                std::thread::sleep(Duration::from_millis(750 * (attempt + 1)));
+                continue;
+            }
+            return self.finish(resp);
         }
-        if let Some(referer) = url_referer(url) {
-            req = req.header(REFERER, referer);
-        }
-        let resp = req.send().map_err(net)?;
-        self.finish(resp)
+        unreachable!()
     }
 
     pub fn get_html(&self, url: &str) -> Result<String, CoreError> {

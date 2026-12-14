@@ -52,15 +52,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -137,6 +141,9 @@ object Core {
 private const val PREFS = "rezka"
 private const val RECENT_KEY = "recently_watched"
 private const val HOME_CACHE_KEY = "homepage_series"
+private const val LAST_DESTINATION_KEY = "last_destination"
+private const val LAST_CATEGORY_KEY = "last_catalog_category"
+private const val HOME_SCROLL_KEY = "home_scroll"
 
 private sealed interface Screen {
     data object Home : Screen
@@ -509,32 +516,6 @@ private fun matchingSearchCards(cards: List<Card>, query: String): List<Card> {
     }
 }
 
-private fun countryFlag(info: String): String? {
-    val value = info.lowercase()
-    val countries = listOf(
-        listOf("россия", "россий", "russia") to "🇷🇺",
-        listOf("сша", "америка", "united states", "usa") to "🇺🇸",
-        listOf("великобритания", "британия", "united kingdom", "britain") to "🇬🇧",
-        listOf("канада", "canada") to "🇨🇦",
-        listOf("франция", "france") to "🇫🇷",
-        listOf("германия", "germany") to "🇩🇪",
-        listOf("италия", "italy") to "🇮🇹",
-        listOf("испания", "spain") to "🇪🇸",
-        listOf("япония", "japan") to "🇯🇵",
-        listOf("южная корея", "корея", "south korea", "korea") to "🇰🇷",
-        listOf("китай", "china") to "🇨🇳",
-        listOf("тайвань", "taiwan") to "🇹🇼",
-        listOf("гонконг", "hong kong") to "🇭🇰",
-        listOf("таиланд", "тайланд", "thailand") to "🇹🇭",
-        listOf("индия", "india") to "🇮🇳",
-        listOf("турция", "turkey", "türkiye") to "🇹🇷",
-        listOf("австралия", "australia") to "🇦🇺",
-        listOf("бразилия", "brazil") to "🇧🇷",
-        listOf("мексика", "mexico") to "🇲🇽",
-    )
-    return countries.firstOrNull { (names, _) -> names.any(value::contains) }?.second
-}
-
 private fun Throwable.userMessage(): String = when (this) {
     is CoreException.Auth -> msg
     is CoreException.Network -> msg
@@ -564,7 +545,9 @@ fun App() {
     var selectedPlayerTheme by remember {
         mutableStateOf(PlayerColorTheme.fromKey(prefs.getString(PLAYER_THEME_KEY, "neutral")))
     }
-    var selectedDestination by rememberSaveable { mutableIntStateOf(0) }
+    var selectedDestination by rememberSaveable {
+        mutableIntStateOf(prefs.getInt(LAST_DESTINATION_KEY, 0).coerceIn(0, 3))
+    }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -721,6 +704,7 @@ fun App() {
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
+            LiquidGlassBackground(Modifier.fillMaxSize())
             when {
                 booting -> SplashScreen()
 
@@ -780,7 +764,10 @@ fun App() {
                         onHomeCardsUpdated = { cachedHome = it },
                         prefs = prefs,
                         selectedDestination = selectedDestination,
-                        onDestinationSelected = { selectedDestination = it },
+                        onDestinationSelected = {
+                            selectedDestination = it
+                            prefs.edit().putInt(LAST_DESTINATION_KEY, it).apply()
+                        },
                         onContinue = { watched -> openDetail(watched.path, watched) },
                         onLogout = {
                             Core.client.logout()
@@ -793,6 +780,7 @@ fun App() {
 
                     is Screen.Detail -> DetailScreen(
                         detail = current.detail,
+                        prefs = prefs,
                         resumeItem = current.resumeItem,
                         watchStatus = watchItems.firstOrNull { it.path == current.detail.path }?.status,
                         isFavorite = favorites.any { it.path == current.detail.path },
@@ -1061,84 +1049,90 @@ private fun LoginScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AsyncImage(
-            model = R.drawable.foxrezka_logo,
-            contentDescription = "FOXrezka",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(width = 250.dp, height = 240.dp),
-        )
-        Text(
-            "Кино без лишнего",
-            color = TextDim,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(Modifier.height(36.dp))
+        GlassPanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            )
+            {
+                AsyncImage(
+                    model = R.drawable.foxrezka_logo,
+                    contentDescription = "FOXrezka",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(width = 220.dp, height = 190.dp),
+                )
+                Text(
+                    "Кино без лишнего",
+                    color = TextDim,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(24.dp))
 
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Пароль") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = null,
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Пароль") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (errorText != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        errorText,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
 
-        if (errorText != null) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                errorText,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = { onSubmit(email.trim(), password) },
-            enabled = !loading && email.isNotBlank() && password.isNotEmpty(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White,
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = { onSubmit(email.trim(), password) },
+                    enabled = !loading && email.isNotBlank() && password.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    } else {
+                        Text("Войти", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Вход в аккаунт rezka.fi",
+                    color = TextDim,
+                    style = MaterialTheme.typography.bodySmall,
                 )
-            } else {
-                Text("Войти", fontWeight = FontWeight.SemiBold)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "Вход в аккаунт rezka.fi",
-            color = TextDim,
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }
 
@@ -1163,7 +1157,19 @@ private fun HomeScreen(
     onLogout: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    var category by rememberSaveable { mutableIntStateOf(0) }
+    val kinds = listOf("films", "series", "cartoons", "anime", "doramas")
+    val categoryTitles = listOf("Фильмы", "Сериалы", "Мультфильмы", "Аниме", "Дорамы")
+    val categoryIcons = listOf(
+        Icons.Default.Movie,
+        Icons.Default.Tv,
+        Icons.Default.ChildCare,
+        Icons.Default.AutoAwesome,
+        Icons.Default.Public,
+    )
+    val destinationTitles = listOf("Главная", "Каталог", "Профиль", "Настройки")
+    var category by rememberSaveable {
+        mutableIntStateOf(prefs.getInt(LAST_CATEGORY_KEY, 0).coerceIn(0, kinds.lastIndex))
+    }
     var homeQuery by remember { mutableStateOf("") }
     var catalogQuery by remember { mutableStateOf("") }
     var showRecentHistory by rememberSaveable { mutableStateOf(false) }
@@ -1191,12 +1197,49 @@ private fun HomeScreen(
     var catalogError by remember { mutableStateOf<String?>(null) }
     var homeRefresh by remember { mutableIntStateOf(0) }
     var catalogRefresh by remember { mutableIntStateOf(0) }
-    val homeGridState = rememberLazyGridState()
-    val catalogGridState = rememberLazyGridState()
+    val homeGridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = prefs.getInt("${HOME_SCROLL_KEY}_index", 0),
+        initialFirstVisibleItemScrollOffset = prefs.getInt("${HOME_SCROLL_KEY}_offset", 0),
+    )
+    val catalogScrollKey = "catalog_scroll_${kinds[category]}"
+    val catalogGridState = key(category, catalogQuery) {
+        rememberLazyGridState(
+            initialFirstVisibleItemIndex = if (catalogQuery.isBlank()) {
+                prefs.getInt("${catalogScrollKey}_index", 0)
+            } else {
+                0
+            },
+            initialFirstVisibleItemScrollOffset = if (catalogQuery.isBlank()) {
+                prefs.getInt("${catalogScrollKey}_offset", 0)
+            } else {
+                0
+            },
+        )
+    }
 
-    val kinds = listOf("films", "series", "cartoons", "anime", "doramas")
-    val categoryTitles = listOf("Фильмы", "Сериалы", "Мультфильмы", "Аниме", "Дорамы")
-    val destinationTitles = listOf("Главная", "Каталог", "Профиль", "Настройки")
+    LaunchedEffect(homeGridState) {
+        snapshotFlow {
+            homeGridState.firstVisibleItemIndex to homeGridState.firstVisibleItemScrollOffset
+        }.distinctUntilChanged().collect { (index, offset) ->
+            prefs.edit()
+                .putInt("${HOME_SCROLL_KEY}_index", index)
+                .putInt("${HOME_SCROLL_KEY}_offset", offset)
+                .apply()
+        }
+    }
+
+    LaunchedEffect(catalogGridState, catalogScrollKey, catalogQuery) {
+        if (catalogQuery.isBlank()) {
+            snapshotFlow {
+                catalogGridState.firstVisibleItemIndex to catalogGridState.firstVisibleItemScrollOffset
+            }.distinctUntilChanged().collect { (index, offset) ->
+                prefs.edit()
+                    .putInt("${catalogScrollKey}_index", index)
+                    .putInt("${catalogScrollKey}_offset", offset)
+                    .apply()
+            }
+        }
+    }
 
     LaunchedEffect(selectedDestination) {
         if (selectedDestination != 2) showRecentHistory = false
@@ -1340,20 +1383,23 @@ private fun HomeScreen(
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        GlassPanel(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(24.dp),
         ) {
-            Text(
-                "FOXrezka",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Black,
-                color = Accent,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(destinationTitles[selectedDestination], color = TextDim, style = MaterialTheme.typography.labelLarge)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "FOXrezka",
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Accent,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(destinationTitles[selectedDestination], color = TextDim, style = MaterialTheme.typography.labelLarge)
+            }
         }
 
         if (selectedDestination == 0) {
@@ -1484,6 +1530,7 @@ private fun HomeScreen(
                         Surface(
                             onClick = {
                                 category = index
+                                prefs.edit().putInt(LAST_CATEGORY_KEY, index).apply()
                                 catalogQuery = ""
                             },
                             color = if (category == index) Accent.copy(alpha = 0.18f) else SurfaceDark,
@@ -1498,7 +1545,11 @@ private fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                Text(listOf("🎬", "📺", "🧸", "🎌", "🌸")[index])
+                                Icon(
+                                    categoryIcons[index],
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
                                 Text(
                                     title,
                                     fontWeight = if (category == index) FontWeight.SemiBold else FontWeight.Medium,
@@ -1888,25 +1939,30 @@ private fun HomeScreen(
             )
         }
 
-        NavigationBar(containerColor = SurfaceDark) {
-            val icons = listOf(
-                Icons.Default.Home,
-                Icons.Default.Movie,
-                Icons.Default.Person,
-                Icons.Default.Settings,
-            )
-            destinationTitles.forEachIndexed { index, title ->
-                NavigationBarItem(
-                    selected = selectedDestination == index,
-                    onClick = { onDestinationSelected(index) },
-                    icon = { Icon(icons[index], contentDescription = null) },
-                    label = { Text(title) },
-                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                        selectedIconColor = Accent,
-                        selectedTextColor = Accent,
-                        indicatorColor = SurfaceHigher,
-                    ),
+        GlassPanel(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
+        ) {
+            NavigationBar(containerColor = Color.Transparent) {
+                val icons = listOf(
+                    Icons.Default.Home,
+                    Icons.Default.Movie,
+                    Icons.Default.Person,
+                    Icons.Default.Settings,
                 )
+                destinationTitles.forEachIndexed { index, title ->
+                    NavigationBarItem(
+                        selected = selectedDestination == index,
+                        onClick = { onDestinationSelected(index) },
+                        icon = { Icon(icons[index], contentDescription = null) },
+                        label = { Text(title) },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            selectedIconColor = Accent,
+                            selectedTextColor = Accent,
+                            indicatorColor = SurfaceHigher,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2227,51 +2283,53 @@ private fun SettingsScreen(
 
 @Composable
 private fun PosterCard(card: Card, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+    val context = LocalContext.current
+    val imageRequest = remember(card.poster) {
+        coil.request.ImageRequest.Builder(context)
+            .data(card.poster)
+            .crossfade(false)
+            .memoryCacheKey(card.poster)
+            .diskCacheKey(card.poster)
+            .size(360, 540)
+            .build()
+    }
+    GlassPanel(
+        Modifier.fillMaxWidth().aspectRatio(0.5f),
+        shape = RoundedCornerShape(16.dp),
+        onClick = onClick,
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceHigher),
-        ) {
-            AsyncImage(
-                model = card.poster,
-                contentDescription = card.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            countryFlag(card.info)?.let { flag ->
-                Text(
-                    flag,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+        Column(Modifier.fillMaxSize().padding(7.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(SurfaceHigher),
+            ) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = card.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                card.title,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                card.info.ifBlank { " " },
+                style = MaterialTheme.typography.labelSmall,
+                color = TextDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            card.title,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            card.info,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextDim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -2279,6 +2337,7 @@ private fun PosterCard(card: Card, onClick: () -> Unit) {
 @Composable
 private fun DetailScreen(
     detail: MovieDetail,
+    prefs: android.content.SharedPreferences,
     resumeItem: WatchedItem?,
     watchStatus: WatchStatus?,
     isFavorite: Boolean,
@@ -2312,238 +2371,347 @@ private fun DetailScreen(
                 },
         )
     }
+    val detailScrollKey = "detail_scroll:${detail.path}"
+    val detailScrollState = key(detail.path) {
+        rememberScrollState(prefs.getInt(detailScrollKey, 0).coerceAtLeast(0))
+    }
+
+    LaunchedEffect(detailScrollState, detailScrollKey) {
+        snapshotFlow { detailScrollState.value }
+            .distinctUntilChanged()
+            .collect { position ->
+                prefs.edit().putInt(detailScrollKey, position).apply()
+            }
+    }
 
     BackHandler(onBack = onBack)
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        GlassPanel(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-            }
-            Text(
-                "О фильме",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Убрать из избранного" else "В избранное",
-                    tint = if (isFavorite) Accent else TextDim,
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "КАРТОЧКА",
+                        color = TextDim,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
+                        detail.mediaType,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Убрать из избранного" else "В избранное",
+                        tint = if (isFavorite) Accent else TextDim,
+                    )
+                }
             }
         }
 
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(detailScrollState),
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.Top,
+            GlassPanel(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(24.dp),
             ) {
-                AsyncImage(
-                    model = detail.poster,
-                    contentDescription = detail.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .width(124.dp)
-                        .height(186.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceHigher),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(
-                        detail.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (detail.originalTitle.isNotBlank()) {
-                        Text(
-                            detail.originalTitle,
-                            color = Color.White.copy(alpha = 0.76f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        AsyncImage(
+                            model = detail.poster,
+                            contentDescription = detail.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(112.dp)
+                                .height(168.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(SurfaceHigher),
                         )
-                    }
-                    Text("Тип: ${detail.mediaType}", color = TextDim, style = MaterialTheme.typography.bodySmall)
-                    if (detail.releaseDate.isNotBlank()) {
-                        Text("Дата выхода: ${detail.releaseDate}", color = TextDim, style = MaterialTheme.typography.bodySmall)
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            Text(
+                                detail.title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (detail.originalTitle.isNotBlank()) {
+                                Text(
+                                    detail.originalTitle,
+                                    color = TextDim,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOfNotNull(
+                                    detail.releaseDate.takeIf { it.isNotBlank() },
+                                    detail.runtime.takeIf { it.isNotBlank() },
+                                    if (detail.isSeries && detail.episodeCount > 0u) {
+                                        "${detail.episodeCount} серий"
+                                    } else {
+                                        null
+                                    },
+                                ).forEach { value ->
+                                    Surface(
+                                        color = SurfaceHigher.copy(alpha = 0.66f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text(
+                                            value,
+                                            color = TextDim,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                                if (detail.rating.isNotBlank()) {
+                                    Surface(
+                                        color = Color(0xFFFFC94D).copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text(
+                                            "★ ${detail.rating}",
+                                            color = Color(0xFFFFC94D),
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (detail.genres.isNotBlank()) {
                         Text(
-                            "Жанр: ${detail.genres}",
+                            detail.genres,
                             color = TextDim,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                         )
-                    }
-                    if (detail.isSeries && detail.episodeCount > 0u) {
-                        Text("Серий: ${detail.episodeCount}", color = TextDim, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (detail.runtime.isNotBlank()) {
-                        Text("Длительность: ${detail.runtime}", color = TextDim, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (detail.rating.isNotBlank()) {
-                        Text("★ ${detail.rating}", color = Color(0xFFFFC94D), fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text(
-                    "Статус просмотра",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                GlassPanel(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(20.dp),
                 ) {
-                    WatchStatus.entries.forEach { status ->
-                        FilterChip(
-                            selected = watchStatus == status,
-                            onClick = {
-                                onWatchStatusChange(if (watchStatus == status) null else status)
-                            },
-                            label = { Text(status.title) },
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text(
+                            "Мой статус",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WatchStatus.entries.forEach { status ->
+                                FilterChip(
+                                    selected = watchStatus == status,
+                                    onClick = {
+                                        onWatchStatusChange(if (watchStatus == status) null else status)
+                                    },
+                                    label = { Text(status.title) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Accent.copy(alpha = 0.2f),
+                                        selectedLabelColor = Accent,
+                                    ),
+                                )
+                            }
                     }
+                }
                 }
 
                 if (detail.description.isNotBlank()) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Описание",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        detail.description,
-                        color = TextDim,
-                        style = MaterialTheme.typography.bodyMedium,
-                        lineHeight = 21.sp,
-                    )
+                    GlassPanel(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(20.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text(
+                                "О сюжете",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                detail.description,
+                                color = TextDim,
+                                style = MaterialTheme.typography.bodyMedium,
+                                lineHeight = 23.sp,
+                            )
+                        }
+                    }
                 }
 
                 if (availableTranslators.isNotEmpty()) {
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        "Озвучка",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(availableTranslators, key = { it.id }) { t ->
-                            val selected = translator == t.id
-                            Surface(
-                                onClick = { translator = t.id },
-                                color = if (selected) Accent.copy(alpha = 0.16f) else SurfaceDark,
-                                shape = RoundedCornerShape(16.dp),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = 1.dp,
-                                    color = when {
-                                        selected -> Accent
-                                        t.premium -> Color(0xFFFFC45B).copy(alpha = 0.72f)
-                                        else -> SurfaceHigher
-                                    },
-                                ),
-                            ) {
-                                Column(
-                                    Modifier
-                                        .widthIn(min = 132.dp, max = 210.dp)
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        GlassPanel(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                                Text(
+                                    "Озвучка",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        t.name,
-                                        color = if (selected) Accent else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        when {
-                                            t.premium && selected -> "✓ Выбрана · Premium"
-                                            t.premium -> "✦ Premium-озвучка"
-                                            selected -> "Выбрана"
-                                            else -> "Озвучка"
-                                        },
-                                        color = when {
-                                            selected -> Accent
-                                            t.premium -> Color(0xFFFFC45B)
-                                            else -> TextDim
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
+                                    items(availableTranslators, key = { it.id }) { t ->
+                                        val selected = translator == t.id
+                                        Surface(
+                                            onClick = { translator = t.id },
+                                            color = if (selected) Accent.copy(alpha = 0.16f) else SurfaceDark,
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                width = 1.dp,
+                                                color = when {
+                                                    selected -> Accent
+                                                    t.premium -> Color(0xFFFFC45B).copy(alpha = 0.72f)
+                                                    else -> SurfaceHigher
+                                                },
+                                            ),
+                                        ) {
+                                            Column(
+                                                Modifier
+                                                    .widthIn(min = 132.dp, max = 210.dp)
+                                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            ) {
+                                                Text(
+                                                    t.name,
+                                                    color = if (selected) Accent else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    when {
+                                                        t.premium && selected -> "✓ Выбрана · Premium"
+                                                        t.premium -> "✦ Premium-озвучка"
+                                                        selected -> "Выбрана"
+                                                        else -> "Озвучка"
+                                                    },
+                                                    color = when {
+                                                        selected -> Accent
+                                                        t.premium -> Color(0xFFFFC45B)
+                                                        else -> TextDim
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
                 }
 
                 if (detail.seasons.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "Сезон",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(detail.seasons, key = { it.id }) { s ->
-                            FilterChip(
-                                selected = season == s.id,
-                                onClick = {
-                                    season = s.id
-                                    episode = s.episodes.firstOrNull()?.episodeId ?: ""
-                                },
-                                label = { Text(s.title) },
-                            )
-                        }
-                    }
-
-                    val current = detail.seasons.firstOrNull { it.id == season }
-                    if (current != null && current.episodes.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            "Серия",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        GlassPanel(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(20.dp),
                         ) {
-                            current.episodes.forEach { e ->
-                                FilterChip(
-                                    selected = episode == e.episodeId,
-                                    onClick = { episode = e.episodeId },
-                                    label = { Text(e.title) },
+                            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                                Text(
+                                    "Сезон",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(detail.seasons, key = { it.id }) { s ->
+                                        FilterChip(
+                                            selected = season == s.id,
+                                            onClick = {
+                                                season = s.id
+                                                episode = s.episodes.firstOrNull()?.episodeId ?: ""
+                                            },
+                                            label = { Text(s.title) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = Accent.copy(alpha = 0.2f),
+                                                selectedLabelColor = Accent,
+                                            ),
+                                        )
+                                    }
+                                }
+
+                                val current = detail.seasons.firstOrNull { it.id == season }
+                                if (current != null && current.episodes.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        "Серия",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    FlowRow(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        current.episodes.forEach { e ->
+                                            FilterChip(
+                                                selected = episode == e.episodeId,
+                                                onClick = { episode = e.episodeId },
+                                                label = { Text(e.title) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = Accent.copy(alpha = 0.2f),
+                                                    selectedLabelColor = Accent,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
                 }
 
-                Spacer(Modifier.height(24.dp))
-            }
+                Spacer(Modifier.height(16.dp))
         }
 
-        Surface(color = SurfaceDark) {
+        GlassPanel(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
+        ) {
             Button(
                 onClick = { onPlay(translator, season, episode) },
                 enabled = !busy,

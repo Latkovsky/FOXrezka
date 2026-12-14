@@ -1,5 +1,6 @@
 package com.latkovsky.rezka
 
+import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -7,10 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowInsetsControllerCompat
 
 enum class FoxThemeVariant(val key: String, val title: String) {
-    DARK("dark", "Темная"),
+    DARK("dark", "Чёрная"),
     GREEN("green", "Зеленая"),
     WHITE("white", "Белая");
 
@@ -50,39 +54,39 @@ private data class Palette(
 )
 
 private val GreenPalette = Palette(
-    accent = Color(0xFF62F514),
-    accentSecondary = Color(0xFFB6FF59),
-    background = Color(0xFF080D09),
-    surface = Color(0xFF131A14),
-    surfaceHigher = Color(0xFF1D281E),
-    textDim = Color(0xFFA5B0A3),
-    foreground = Color(0xFFEDEDF2),
-    foregroundMuted = Color(0xFFC3C7D1),
-    outline = Color(0xFF354238),
+    accent = Color(0xFF75E6B8),
+    accentSecondary = Color(0xFF93D9EE),
+    background = Color(0xFF0A1114),
+    surface = Color(0xFF172127),
+    surfaceHigher = Color(0xFF223139),
+    textDim = Color(0xFFA1B3B7),
+    foreground = Color(0xFFF0F7F7),
+    foregroundMuted = Color(0xFFC5D5D6),
+    outline = Color(0xFF486068),
 )
 
 private val DarkPalette = Palette(
-    accent = Color(0xFFB39DDB),
-    accentSecondary = Color(0xFFD0BCFF),
-    background = Color(0xFF0D0B12),
-    surface = Color(0xFF191620),
-    surfaceHigher = Color(0xFF282332),
-    textDim = Color(0xFFB6AFC2),
-    foreground = Color(0xFFF4EFFA),
-    foregroundMuted = Color(0xFFD0C8DA),
-    outline = Color(0xFF443B50),
+    accent = Color(0xFF75E6B8),
+    accentSecondary = Color(0xFF93D9EE),
+    background = Color(0xFF000000),
+    surface = Color(0xFF090909),
+    surfaceHigher = Color(0xFF171717),
+    textDim = Color(0xFFA3A3A3),
+    foreground = Color(0xFFF5F5F5),
+    foregroundMuted = Color(0xFFD0D0D0),
+    outline = Color(0xFF333333),
 )
 
 private val WhitePalette = Palette(
-    accent = Color(0xFF315EAA),
-    accentSecondary = Color(0xFF547FC1),
-    background = Color(0xFFF2F5FA),
-    surface = Color(0xFFFFFFFF),
-    surfaceHigher = Color(0xFFE5EBF5),
-    textDim = Color(0xFF626D7E),
-    foreground = Color(0xFF171D28),
-    foregroundMuted = Color(0xFF485466),
-    outline = Color(0xFFC8D2E1),
+    accent = Color(0xFF326D86),
+    accentSecondary = Color(0xFF638CB0),
+    background = Color(0xFFEAF1F5),
+    surface = Color(0xFFF6FAFC),
+    surfaceHigher = Color(0xFFE2ECF1),
+    textDim = Color(0xFF586B78),
+    foreground = Color(0xFF14212A),
+    foregroundMuted = Color(0xFF425662),
+    outline = Color(0xFFBDCDD6),
     light = true,
 )
 
@@ -91,8 +95,8 @@ private var currentPalette by mutableStateOf(GreenPalette)
 val Accent: Color get() = currentPalette.accent
 val AccentTeal: Color get() = currentPalette.accentSecondary
 val Bg: Color get() = currentPalette.background
-val SurfaceDark: Color get() = currentPalette.surface
-val SurfaceHigher: Color get() = currentPalette.surfaceHigher
+val SurfaceDark: Color get() = currentPalette.surface.copy(alpha = 0.84f)
+val SurfaceHigher: Color get() = currentPalette.surfaceHigher.copy(alpha = 0.78f)
 val TextDim: Color get() = currentPalette.textDim
 
 fun setFoxTheme(variant: FoxThemeVariant) {
@@ -106,10 +110,11 @@ fun setFoxTheme(variant: FoxThemeVariant) {
 @Composable
 fun FoxrezkaTheme(content: @Composable () -> Unit) {
     val palette = currentPalette
+    val view = LocalView.current
     val colors = if (palette.light) {
         lightColorScheme(
             primary = palette.accent,
-            onPrimary = Color.White,
+            onPrimary = Color(0xFF102027),
             secondary = palette.accentSecondary,
             onSecondary = Color.White,
             background = palette.background,
@@ -119,6 +124,7 @@ fun FoxrezkaTheme(content: @Composable () -> Unit) {
             surfaceVariant = palette.surfaceHigher,
             onSurfaceVariant = palette.foregroundMuted,
             outline = palette.outline,
+            outlineVariant = palette.outline.copy(alpha = 0.62f),
         )
     } else {
         darkColorScheme(
@@ -133,7 +139,19 @@ fun FoxrezkaTheme(content: @Composable () -> Unit) {
             surfaceVariant = palette.surfaceHigher,
             onSurfaceVariant = palette.foregroundMuted,
             outline = palette.outline,
+            outlineVariant = palette.outline.copy(alpha = 0.62f),
         )
+    }
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            WindowInsetsControllerCompat(window, view).apply {
+                isAppearanceLightStatusBars = palette.light
+                isAppearanceLightNavigationBars = palette.light
+            }
+        }
     }
     MaterialTheme(colorScheme = colors, content = content)
 }
