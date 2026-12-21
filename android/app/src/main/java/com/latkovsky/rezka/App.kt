@@ -133,6 +133,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 object Core {
     val client: Client by lazy { Client() }
@@ -251,17 +252,9 @@ private data class ReleaseUpdate(
     val version: String,
     val downloadUrl: String,
     val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
 )
-
-private fun compareVersionNames(left: String, right: String): Int {
-    val leftParts = Regex("\\d+").findAll(left).map { it.value.toInt() }.toList()
-    val rightParts = Regex("\\d+").findAll(right).map { it.value.toInt() }.toList()
-    for (index in 0 until maxOf(leftParts.size, rightParts.size)) {
-        val comparison = (leftParts.getOrElse(index) { 0 }).compareTo(rightParts.getOrElse(index) { 0 })
-        if (comparison != 0) return comparison
-    }
-    return 0
-}
 
 private fun fetchLatestUpdate(currentVersion: String): ReleaseUpdate? {
     val connection = URL("https://api.github.com/repos/Latkovsky/FOXrezka/releases/latest")
@@ -283,11 +276,14 @@ private fun fetchLatestUpdate(currentVersion: String): ReleaseUpdate? {
             val asset = assets.optJSONObject(index) ?: continue
             val name = asset.optString("name")
             val downloadUrl = asset.optString("browser_download_url")
+            val sizeBytes = asset.optLong("size", -1L)
+            val digest = asset.optString("digest")
             val uri = runCatching { Uri.parse(downloadUrl) }.getOrNull()
             if (name.endsWith(".apk", ignoreCase = true) &&
-                uri?.scheme == "https" && uri.host == "github.com"
+                uri?.scheme == "https" && uri.host == "github.com" &&
+                sizeBytes in 1..MAX_UPDATE_SIZE_BYTES && digest.matches(Regex("sha256:[0-9a-fA-F]{64}"))
             ) {
-                return ReleaseUpdate(version, downloadUrl, name)
+                return ReleaseUpdate(version, downloadUrl, name, sizeBytes, digest.substringAfter(':').lowercase())
             }
         }
         error("В последнем релизе GitHub не найден APK")
@@ -297,10 +293,13 @@ private fun fetchLatestUpdate(currentVersion: String): ReleaseUpdate? {
 }
 
 private fun downloadUpdate(context: Context, update: ReleaseUpdate): File {
+    require(update.sizeBytes in 1..MAX_UPDATE_SIZE_BYTES) { "Некорректный размер APK" }
+    require(update.sha256.matches(Regex("[0-9a-f]{64}"))) { "Некорректная контрольная сумма APK" }
     val directory = File(context.cacheDir, "updates")
     check(directory.exists() || directory.mkdirs()) { "Не удалось создать каталог обновления" }
     val fileName = update.fileName.substringAfterLast('/').substringAfterLast('\\')
     val apk = File(directory, fileName)
+    val temporaryApk = File(directory, "$fileName.part")
     val connection = URL(update.downloadUrl).openConnection() as HttpURLConnection
     connection.connectTimeout = 20_000
     connection.readTimeout = 30_000
@@ -310,15 +309,40 @@ private fun downloadUpdate(context: Context, update: ReleaseUpdate): File {
         check(connection.responseCode in 200..299) {
             "Не удалось скачать APK: HTTP ${connection.responseCode}"
         }
-        connection.inputStream.use { input ->
-            apk.outputStream().buffered().use { output -> input.copyTo(output) }
+        val finalUri = connection.url.toURI()
+        check(finalUri.scheme == "https" &&
+            (finalUri.host == "github.com" || finalUri.host.endsWith(".githubusercontent.com"))
+        ) { "GitHub перенаправил загрузку на недоверенный адрес" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        var downloadedBytes = 0L
+        connection.inputStream.buffered().use { input ->
+            temporaryApk.outputStream().buffered().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    downloadedBytes += count
+                    check(downloadedBytes <= update.sizeBytes && downloadedBytes <= MAX_UPDATE_SIZE_BYTES) {
+                        "Размер APK превышает ожидаемый"
+                    }
+                    digest.update(buffer, 0, count)
+                    output.write(buffer, 0, count)
+                }
+            }
         }
-        check(apk.length() > 0) { "Скачанный APK пустой" }
+        check(downloadedBytes == update.sizeBytes) { "Размер скачанного APK не совпадает с релизом" }
+        val actualSha256 = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        check(actualSha256 == update.sha256) { "Контрольная сумма APK не совпадает с релизом" }
+        if (apk.exists()) check(apk.delete()) { "Не удалось заменить старый APK" }
+        check(temporaryApk.renameTo(apk)) { "Не удалось сохранить APK обновления" }
         return apk
     } finally {
+        temporaryApk.delete()
         connection.disconnect()
     }
 }
+
+private const val MAX_UPDATE_SIZE_BYTES = 128L * 1024L * 1024L
 
 private fun installUpdate(context: Context, apk: File) {
     val uri = FileProvider.getUriForFile(
@@ -561,22 +585,33 @@ fun App() {
     }
 
     LaunchedEffect(Unit) {
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val saved = loadSessionCookies(prefs) ?: return@runCatching null
-                Core.client.importCookies(saved)
-                Core.client.profile()
-            }
+        val savedCookies = withContext(Dispatchers.IO) {
+            runCatching { loadSessionCookies(prefs) }
         }
-        if (result.getOrNull()?.loggedIn == true) {
-            loggedIn = true
-            email = result.getOrNull()?.email.orEmpty()
-        } else {
+        if (savedCookies.isFailure) {
             withContext(Dispatchers.IO) { Core.client.logout() }
-            if (result.isFailure) {
-                error = "Не удалось восстановить сохранённую сессию. Войдите снова."
-            }
             prefs.edit().remove("cookies").remove(ENCRYPTED_COOKIES_KEY).apply()
+            error = "Не удалось расшифровать сохранённую сессию. Войдите снова."
+        } else if (savedCookies.getOrNull() != null) {
+            val profile = withContext(Dispatchers.IO) {
+                runCatching {
+                    Core.client.importCookies(savedCookies.getOrNull().orEmpty())
+                    Core.client.profile()
+                }
+            }
+            profile.onSuccess { restoredProfile ->
+                if (restoredProfile.loggedIn) {
+                    loggedIn = true
+                    email = restoredProfile.email
+                } else {
+                    withContext(Dispatchers.IO) { Core.client.logout() }
+                    prefs.edit().remove("cookies").remove(ENCRYPTED_COOKIES_KEY).apply()
+                }
+            }.onFailure {
+                // Keep valid encrypted cookies when the site is temporarily unreachable.
+                withContext(Dispatchers.IO) { Core.client.logout() }
+                error = "Не удалось проверить сохранённую сессию. Проверьте соединение и попробуйте войти снова."
+            }
         }
         booting = false
     }

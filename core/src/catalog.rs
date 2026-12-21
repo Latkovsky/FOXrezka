@@ -136,7 +136,10 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
-                text.strip_prefix(&title).unwrap_or_default().trim().to_string()
+                text.strip_prefix(&title)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
             });
 
         cards.push(Card {
@@ -238,7 +241,9 @@ mod tests {
 
     #[test]
     fn korean_country_marker_is_found_in_detail_metadata() {
-        assert!(is_korean_series_info("2025 • Южная Корея • Драма • 60 мин."));
+        assert!(is_korean_series_info(
+            "2025 • Южная Корея • Драма • 60 мин."
+        ));
         assert!(is_korean_series_info("South Korea"));
         assert!(!is_korean_series_info("США • Драма"));
     }

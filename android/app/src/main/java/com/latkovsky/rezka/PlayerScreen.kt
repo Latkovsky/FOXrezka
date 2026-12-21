@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package com.latkovsky.rezka
 
 import android.app.Activity
@@ -45,6 +47,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -173,8 +177,8 @@ fun PlayerScreen(
     var activeMenu by remember { mutableStateOf<PlayerMenu?>(null) }
     var showControls by remember { mutableStateOf(true) }
     var controlsLocked by remember { mutableStateOf(false) }
-    var selectedSpeed by remember { mutableStateOf(1f) }
-    var currentPosition by remember { mutableStateOf(startPositionMs) }
+    var selectedSpeed by remember { mutableFloatStateOf(1f) }
+    var currentPosition by remember { mutableLongStateOf(startPositionMs) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     val playerAccent = playerTheme.accent
     val currentEpisodeIndex = episodes.indexOfFirst { it.episodeId == selectedEpisodeId }
@@ -219,6 +223,7 @@ fun PlayerScreen(
                 } else if (playbackState == Player.STATE_ENDED && !completionReported) {
                     completionReported = true
                     onEpisodeCompleted()
+                    nextEpisodeId(episodes, selectedEpisodeId)?.let(onSelectEpisode)
                 }
             }
 
@@ -270,6 +275,7 @@ fun PlayerScreen(
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
         val activity = view.context as? Activity
+        val previousOrientation = activity?.requestedOrientation
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior =
@@ -279,12 +285,13 @@ fun PlayerScreen(
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             view.keepScreenOn = false
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (previousOrientation != null) {
+                activity?.requestedOrientation = previousOrientation
+            }
         }
     }
 
     fun leavePlayer() {
-        (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onBack()
     }
 

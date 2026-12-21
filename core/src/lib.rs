@@ -6,6 +6,7 @@ mod http;
 
 use regex::Regex;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use catalog::Card;
@@ -75,26 +76,7 @@ impl Client {
 
     pub fn profile(&self) -> Result<Profile, CoreError> {
         let html = self.http.get_html(&format!("{}/", http::BASE))?;
-        if html.contains("id=\"loginForm\"") {
-            return Ok(Profile {
-                logged_in: false,
-                email: String::new(),
-                user_id: String::new(),
-            });
-        }
-        let re = Regex::new(r"profileId:\s*'(\d+)',\s*email:\s*'([^']*)'").unwrap();
-        Ok(match re.captures(&html) {
-            Some(c) => Profile {
-                logged_in: true,
-                email: c[2].to_string(),
-                user_id: c[1].to_string(),
-            },
-            None => Profile {
-                logged_in: false,
-                email: String::new(),
-                user_id: String::new(),
-            },
-        })
+        parse_profile_html(&html)
     }
 
     pub fn logout(&self) {
@@ -146,7 +128,10 @@ impl Client {
         }
         let query = urlencoding::encode(query.trim());
         let url = if page <= 1 {
-            format!("{}/search/?do=search&subaction=search&q={query}", http::BASE)
+            format!(
+                "{}/search/?do=search&subaction=search&q={query}",
+                http::BASE
+            )
         } else {
             format!(
                 "{}/search/page/{page}/?do=search&subaction=search&q={query}",
@@ -209,7 +194,10 @@ mod tests {
     #[test]
     fn doramas_use_the_series_category() {
         assert_eq!(category_url("doramas", 1), "https://rezka.fi/series/");
-        assert_eq!(category_url("doramas", 2), "https://rezka.fi/series/page/2/");
+        assert_eq!(
+            category_url("doramas", 2),
+            "https://rezka.fi/series/page/2/"
+        );
     }
 }
 
@@ -283,36 +271,10 @@ impl Client {
             ],
             Some(&referer),
         )?;
-        let value: serde_json::Value = resp.json().map_err(|e| CoreError::Parse {
-            msg: format!("ответ сервера не JSON: {e}"),
-        })?;
-        if !value
-            .get("success")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        {
-            let msg = value
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("сервер не отдал ссылки")
-                .to_string();
-            return Err(CoreError::Parse { msg });
-        }
-        if value
-            .get("premium_content")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            == 1
-        {
-            return Err(CoreError::Auth {
-                msg: "эта озвучка доступна только с Premium".to_string(),
-            });
-        }
-        Ok(value
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string())
+        let body = resp
+            .text()
+            .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+        detail::parse_series_response(&body)
     }
 }
 
@@ -323,5 +285,61 @@ fn guard_login(html: &str) -> Result<(), CoreError> {
         })
     } else {
         Ok(())
+    }
+}
+
+fn parse_profile_html(html: &str) -> Result<Profile, CoreError> {
+    if html.contains("id=\"loginForm\"") || html.contains("Вход на HDrezka") {
+        return Ok(Profile {
+            logged_in: false,
+            email: String::new(),
+            user_id: String::new(),
+        });
+    }
+    static PROFILE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = PROFILE_RE.get_or_init(|| {
+        Regex::new(r"profileId:\s*'(\d+)',\s*email:\s*'([^']*)'").expect("constant profile regex")
+    });
+    match re.captures(html) {
+        Some(captures) => Ok(Profile {
+            logged_in: true,
+            email: captures[2].to_string(),
+            user_id: captures[1].to_string(),
+        }),
+        None => Err(CoreError::Parse {
+            msg: "не удалось определить состояние профиля на сайте".to_string(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::{guard_login, parse_profile_html};
+    use crate::CoreError;
+
+    #[test]
+    fn login_guard_reports_expired_sessions() {
+        assert!(matches!(
+            guard_login("<form id=\"loginForm\"></form>"),
+            Err(CoreError::Auth { .. })
+        ));
+        assert!(guard_login("<main>catalog</main>").is_ok());
+    }
+
+    #[test]
+    fn profile_parser_distinguishes_logged_out_from_unrecognized_markup() {
+        let logged_out = parse_profile_html("<form id=\"loginForm\"></form>").unwrap();
+        assert!(!logged_out.logged_in);
+
+        let logged_in =
+            parse_profile_html("profileId: '42', email: 'viewer@example.test'").unwrap();
+        assert!(logged_in.logged_in);
+        assert_eq!(logged_in.user_id, "42");
+        assert_eq!(logged_in.email, "viewer@example.test");
+
+        assert!(matches!(
+            parse_profile_html("<main>site layout changed</main>"),
+            Err(CoreError::Parse { .. })
+        ));
     }
 }
