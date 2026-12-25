@@ -8,6 +8,7 @@ class ReleaseVersionTest {
     fun comparesNumericComponentsInsteadOfLexicographicStrings() {
         assertEquals(1, compareVersionNames("1.0.10", "1.0.9"))
         assertEquals(-1, compareVersionNames("1.0.9", "1.0.10"))
+        assertEquals(1, compareVersionNames("1.0.15", "1.0.11"))
         assertEquals(0, compareVersionNames("v1.0.10", "1.0.10"))
     }
 

@@ -744,6 +744,12 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -756,7 +762,7 @@ internal interface UniffiLib : Library {
                 uniffiCheckApiChecksums(lib)
                 }
         }
-        
+
         // The Cleaner for the whole library
         internal val CLEANER: UniffiCleaner by lazy {
             UniffiCleaner.create()
@@ -771,11 +777,15 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_rezka_core_fn_method_client_category(`ptr`: Pointer,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_rezka_core_fn_method_client_category_catalog_page(`ptr`: Pointer,`kind`: RustBuffer.ByValue,`page`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_category_page(`ptr`: Pointer,`kind`: RustBuffer.ByValue,`page`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_export_cookies(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_homepage(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_rezka_core_fn_method_client_homepage_catalog_page(`ptr`: Pointer,`page`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_homepage_page(`ptr`: Pointer,`page`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -790,6 +800,8 @@ internal interface UniffiLib : Library {
     fun uniffi_rezka_core_fn_method_client_profile(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_search(`ptr`: Pointer,`query`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_rezka_core_fn_method_client_search_catalog_page(`ptr`: Pointer,`query`: RustBuffer.ByValue,`page`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_rezka_core_fn_method_client_search_page(`ptr`: Pointer,`query`: RustBuffer.ByValue,`page`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -909,11 +921,15 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_rezka_core_checksum_method_client_category(
     ): Short
+    fun uniffi_rezka_core_checksum_method_client_category_catalog_page(
+    ): Short
     fun uniffi_rezka_core_checksum_method_client_category_page(
     ): Short
     fun uniffi_rezka_core_checksum_method_client_export_cookies(
     ): Short
     fun uniffi_rezka_core_checksum_method_client_homepage(
+    ): Short
+    fun uniffi_rezka_core_checksum_method_client_homepage_catalog_page(
     ): Short
     fun uniffi_rezka_core_checksum_method_client_homepage_page(
     ): Short
@@ -929,6 +945,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_rezka_core_checksum_method_client_search(
     ): Short
+    fun uniffi_rezka_core_checksum_method_client_search_catalog_page(
+    ): Short
     fun uniffi_rezka_core_checksum_method_client_search_page(
     ): Short
     fun uniffi_rezka_core_checksum_method_client_streams(
@@ -937,7 +955,7 @@ internal interface UniffiLib : Library {
     ): Short
     fun ffi_rezka_core_uniffi_contract_version(
     ): Int
-    
+
 }
 
 private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
@@ -955,6 +973,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_rezka_core_checksum_method_client_category() != 7981.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_rezka_core_checksum_method_client_category_catalog_page() != 23708.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_rezka_core_checksum_method_client_category_page() != 59848.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -962,6 +983,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_rezka_core_checksum_method_client_homepage() != 56324.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_rezka_core_checksum_method_client_homepage_catalog_page() != 33501.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_rezka_core_checksum_method_client_homepage_page() != 26979.toShort()) {
@@ -983,6 +1007,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_rezka_core_checksum_method_client_search() != 65241.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_rezka_core_checksum_method_client_search_catalog_page() != 16497.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_rezka_core_checksum_method_client_search_page() != 36374.toShort()) {
@@ -1307,33 +1334,39 @@ private class AndroidSystemCleanable(
     override fun clean() = cleanable.clean()
 }
 public interface ClientInterface {
-    
+
     fun `category`(`kind`: kotlin.String): List<Card>
-    
+
+    fun `categoryCatalogPage`(`kind`: kotlin.String, `page`: kotlin.UInt): CatalogPage
+
     fun `categoryPage`(`kind`: kotlin.String, `page`: kotlin.UInt): List<Card>
-    
+
     fun `exportCookies`(): kotlin.String
-    
+
     fun `homepage`(): List<Card>
-    
+
+    fun `homepageCatalogPage`(`page`: kotlin.UInt): CatalogPage
+
     fun `homepagePage`(`page`: kotlin.UInt): List<Card>
-    
+
     fun `importCookies`(`cookies`: kotlin.String)
-    
+
     fun `login`(`email`: kotlin.String, `password`: kotlin.String): Profile
-    
+
     fun `logout`()
-    
+
     fun `open`(`path`: kotlin.String): MovieDetail
-    
+
     fun `profile`(): Profile
-    
+
     fun `search`(`query`: kotlin.String): List<Card>
-    
+
+    fun `searchCatalogPage`(`query`: kotlin.String, `page`: kotlin.UInt): CatalogPage
+
     fun `searchPage`(`query`: kotlin.String, `page`: kotlin.UInt): List<Card>
-    
+
     fun `streams`(`detail`: MovieDetail, `translatorId`: kotlin.String, `seasonId`: kotlin.String, `episodeId`: kotlin.String): StreamSet
-    
+
     companion object
 }
 
@@ -1425,7 +1458,7 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
         }
     }
 
-    
+
     @Throws(CoreException::class)override fun `category`(`kind`: kotlin.String): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1436,9 +1469,22 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
+    @Throws(CoreException::class)override fun `categoryCatalogPage`(`kind`: kotlin.String, `page`: kotlin.UInt): CatalogPage {
+            return FfiConverterTypeCatalogPage.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_rezka_core_fn_method_client_category_catalog_page(
+        it, FfiConverterString.lower(`kind`),FfiConverterUInt.lower(`page`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(CoreException::class)override fun `categoryPage`(`kind`: kotlin.String, `page`: kotlin.UInt): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1449,7 +1495,7 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
+
 
     override fun `exportCookies`(): kotlin.String {
             return FfiConverterString.lift(
@@ -1461,9 +1507,9 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
     @Throws(CoreException::class)override fun `homepage`(): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1474,9 +1520,22 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
+    @Throws(CoreException::class)override fun `homepageCatalogPage`(`page`: kotlin.UInt): CatalogPage {
+            return FfiConverterTypeCatalogPage.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_rezka_core_fn_method_client_homepage_catalog_page(
+        it, FfiConverterUInt.lower(`page`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(CoreException::class)override fun `homepagePage`(`page`: kotlin.UInt): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1487,7 +1546,7 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
+
 
     override fun `importCookies`(`cookies`: kotlin.String)
         = 
@@ -1497,10 +1556,10 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
         it, FfiConverterString.lower(`cookies`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     @Throws(CoreException::class)override fun `login`(`email`: kotlin.String, `password`: kotlin.String): Profile {
             return FfiConverterTypeProfile.lift(
     callWithPointer {
@@ -1511,7 +1570,7 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
+
 
     override fun `logout`()
         = 
@@ -1521,10 +1580,10 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
         it, _status)
 }
     }
-    
-    
 
-    
+
+
+
     @Throws(CoreException::class)override fun `open`(`path`: kotlin.String): MovieDetail {
             return FfiConverterTypeMovieDetail.lift(
     callWithPointer {
@@ -1535,9 +1594,9 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
     @Throws(CoreException::class)override fun `profile`(): Profile {
             return FfiConverterTypeProfile.lift(
     callWithPointer {
@@ -1548,9 +1607,9 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
     @Throws(CoreException::class)override fun `search`(`query`: kotlin.String): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1561,9 +1620,22 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
+    @Throws(CoreException::class)override fun `searchCatalogPage`(`query`: kotlin.String, `page`: kotlin.UInt): CatalogPage {
+            return FfiConverterTypeCatalogPage.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_rezka_core_fn_method_client_search_catalog_page(
+        it, FfiConverterString.lower(`query`),FfiConverterUInt.lower(`page`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(CoreException::class)override fun `searchPage`(`query`: kotlin.String, `page`: kotlin.UInt): List<Card> {
             return FfiConverterSequenceTypeCard.lift(
     callWithPointer {
@@ -1574,9 +1646,9 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
+
+
     @Throws(CoreException::class)override fun `streams`(`detail`: MovieDetail, `translatorId`: kotlin.String, `seasonId`: kotlin.String, `episodeId`: kotlin.String): StreamSet {
             return FfiConverterTypeStreamSet.lift(
     callWithPointer {
@@ -1587,14 +1659,14 @@ open class Client: Disposable, AutoCloseable, ClientInterface {
     }
     )
     }
-    
 
-    
 
-    
-    
+
+
+
+
     companion object
-    
+
 }
 
 /**
@@ -1635,7 +1707,7 @@ data class Card (
     var `info`: kotlin.String, 
     var `kind`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -1675,12 +1747,44 @@ public object FfiConverterTypeCard: FfiConverterRustBuffer<Card> {
 
 
 
+data class CatalogPage (
+    var `cards`: List<Card>,
+    var `hasMore`: kotlin.Boolean
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCatalogPage: FfiConverterRustBuffer<CatalogPage> {
+    override fun read(buf: ByteBuffer): CatalogPage {
+        return CatalogPage(
+            FfiConverterSequenceTypeCard.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CatalogPage) = (
+            FfiConverterSequenceTypeCard.allocationSize(value.`cards`) +
+            FfiConverterBoolean.allocationSize(value.`hasMore`)
+    )
+
+    override fun write(value: CatalogPage, buf: ByteBuffer) {
+            FfiConverterSequenceTypeCard.write(value.`cards`, buf)
+            FfiConverterBoolean.write(value.`hasMore`, buf)
+    }
+}
+
+
+
 data class Episode (
     var `seasonId`: kotlin.String, 
     var `episodeId`: kotlin.String, 
     var `title`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -1734,7 +1838,7 @@ data class MovieDetail (
     var `favs`: kotlin.String, 
     var `streamsRaw`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -1824,7 +1928,7 @@ data class Profile (
     var `email`: kotlin.String, 
     var `userId`: kotlin.String
 ) {
-    
+
     companion object
 }
 
@@ -1860,7 +1964,7 @@ data class Quality (
     var `url`: kotlin.String, 
     var `isHls`: kotlin.Boolean
 ) {
-    
+
     companion object
 }
 
@@ -1896,7 +2000,7 @@ data class Season (
     var `title`: kotlin.String, 
     var `episodes`: List<Episode>
 ) {
-    
+
     companion object
 }
 
@@ -1930,7 +2034,7 @@ public object FfiConverterTypeSeason: FfiConverterRustBuffer<Season> {
 data class StreamSet (
     var `qualities`: List<Quality>
 ) {
-    
+
     companion object
 }
 
@@ -1961,7 +2065,7 @@ data class Translator (
     var `premium`: kotlin.Boolean, 
     var `active`: kotlin.Boolean
 ) {
-    
+
     companion object
 }
 
@@ -1998,37 +2102,37 @@ public object FfiConverterTypeTranslator: FfiConverterRustBuffer<Translator> {
 
 
 sealed class CoreException: kotlin.Exception() {
-    
+
     class Network(
-        
+
         val `msg`: kotlin.String
         ) : CoreException() {
         override val message
             get() = "msg=${ `msg` }"
     }
-    
+
     class Parse(
-        
+
         val `msg`: kotlin.String
         ) : CoreException() {
         override val message
             get() = "msg=${ `msg` }"
     }
-    
+
     class Auth(
-        
+
         val `msg`: kotlin.String
         ) : CoreException() {
         override val message
             get() = "msg=${ `msg` }"
     }
-    
+
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
         override fun lift(error_buf: RustBuffer.ByValue): CoreException = FfiConverterTypeCoreError.lift(error_buf)
     }
 
-    
+
 }
 
 /**
@@ -2036,7 +2140,7 @@ sealed class CoreException: kotlin.Exception() {
  */
 public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> {
     override fun read(buf: ByteBuffer): CoreException {
-        
+
 
         return when(buf.getInt()) {
             1 -> CoreException.Network(

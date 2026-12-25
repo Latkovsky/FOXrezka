@@ -14,7 +14,9 @@ pub struct Card {
 
 pub fn normalize_path(path: &str) -> String {
     let path = path.trim();
-    if path.starts_with("http://") || path.starts_with("https://") {
+    if path.starts_with("//") {
+        format!("https:{path}")
+    } else if path.starts_with("http://") || path.starts_with("https://") {
         path.to_string()
     } else if path.starts_with('/') {
         format!("{BASE}{path}")
@@ -47,7 +49,8 @@ pub fn is_korean_series_info(info: &str) -> bool {
 }
 
 pub fn is_dorama(card: &Card) -> bool {
-    card.path.contains("/series/") && is_korean_series_info(&card.info)
+    (card.path.contains("/series/") || card.path.contains("/films/"))
+        && is_korean_series_info(&card.info)
 }
 
 fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
@@ -56,12 +59,19 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
     let img_sel = Selector::parse("img").unwrap();
     let link_sel = Selector::parse("div.b-content__inline_item-link a").unwrap();
     let misc_sel = Selector::parse("div.misc").unwrap();
+    let link_info_sel = Selector::parse("div.b-content__inline_item-link > div").unwrap();
     let cat_sel = Selector::parse("span.cat").unwrap();
 
     let mut cards = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for item in doc.select(&item_sel) {
-        let path = item.value().attr("data-url").unwrap_or_default();
+        let item_link = item.select(&link_sel).next();
+        let path = item
+            .value()
+            .attr("data-url")
+            .filter(|path| !path.trim().is_empty())
+            .or_else(|| item_link.and_then(|link| link.value().attr("href")))
+            .unwrap_or_default();
         if path.is_empty() {
             continue;
         }
@@ -116,16 +126,23 @@ fn parse_cards_filtered(html: &str, kind_filter: Option<&str>) -> Vec<Card> {
                             && !value.ends_with("blank.gif")
                     })
             })
-            .unwrap_or_default()
-            .to_string();
-        let title = item
-            .select(&link_sel)
-            .next()
+            .map(normalize_path)
+            .unwrap_or_default();
+        let title = item_link
             .map(|a| a.text().collect::<String>().trim().to_string())
+            .filter(|title| !title.is_empty())
+            .or_else(|| {
+                item.select(&img_sel)
+                    .find_map(|image| image.value().attr("alt"))
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         let info = item
             .select(&misc_sel)
             .next()
+            .or_else(|| item.select(&link_info_sel).next())
             .map(|d| d.text().collect::<String>().trim().to_string())
             .filter(|text| !text.is_empty())
             .unwrap_or_else(|| {
@@ -191,6 +208,34 @@ mod tests {
     }
 
     #[test]
+    fn parser_skips_duplicate_and_incomplete_cards_without_truncating_valid_items() {
+        let html = r#"
+            <div class="b-content__inline_item" data-url="/films/one/">
+                <div class="b-content__inline_item-link"><a>Первый</a></div>
+            </div>
+            <div class="b-content__inline_item" data-url="/films/one/">
+                <div class="b-content__inline_item-link"><a>Дубликат</a></div>
+            </div>
+            <div class="b-content__inline_item" data-url="/films/two/">
+                <div class="b-content__inline_item-link"><a>Второй</a></div>
+            </div>
+            <div class="b-content__inline_item">
+                <div class="b-content__inline_item-link"><a>Без адреса</a></div>
+            </div>
+        "#;
+
+        let cards = parse_cards(html);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(
+            cards
+                .iter()
+                .map(|card| card.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Первый", "Второй"]
+        );
+    }
+
+    #[test]
     fn card_parser_prefers_lazy_poster_url_over_placeholder() {
         let html = r#"
             <div class="b-content__inline_item" data-id="5" data-url="/films/poster/">
@@ -204,6 +249,22 @@ mod tests {
             cards.first().map(|card| card.poster.as_str()),
             Some("https://statichdrezka.ac/i/poster.jpg")
         );
+    }
+
+    #[test]
+    fn card_parser_uses_anchor_and_resolves_relative_poster_urls() {
+        let html = r#"
+            <div class="b-content__inline_item">
+                <img src="/templates/blank.gif" data-src="//cdn.example.test/poster.jpg" alt="По постеру">
+                <div class="b-content__inline_item-link"><a href="/films/fallback/"> </a></div>
+            </div>
+        "#;
+
+        let cards = parse_cards(html);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "По постеру");
+        assert_eq!(cards[0].path, "https://rezka.fi/films/fallback/");
+        assert_eq!(cards[0].poster, "https://cdn.example.test/poster.jpg");
     }
 
     #[test]
@@ -230,13 +291,30 @@ mod tests {
                 <div class="b-content__inline_item-link"><a>Корейский фильм</a></div>
                 <div class="misc">2025, Корея</div>
             </div>
+            <div class="b-content__inline_item" data-id="5" data-url="/films/korean-link-info/">
+                <span class="cat films"></span>
+                <div class="b-content__inline_item-link">
+                    <a>Корейский фильм с info в ссылке</a>
+                    <div>2025, Южная Корея, Драмы</div>
+                </div>
+            </div>
+            <div class="b-content__inline_item" data-id="6" data-url="/films/us-film/">
+                <span class="cat films"></span>
+                <div class="b-content__inline_item-link">
+                    <a>Американский фильм</a>
+                    <div>2025, США, Драмы</div>
+                </div>
+            </div>
         "#;
         let cards = parse_cards(html);
 
         assert!(is_dorama(&cards[0]));
         assert!(!is_dorama(&cards[1]));
         assert!(is_dorama(&cards[2]));
-        assert!(!is_dorama(&cards[3]));
+        assert!(is_dorama(&cards[3]));
+        assert_eq!(cards[4].info, "2025, Южная Корея, Драмы");
+        assert!(is_dorama(&cards[4]));
+        assert!(!is_dorama(&cards[5]));
     }
 
     #[test]

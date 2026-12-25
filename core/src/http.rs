@@ -1,6 +1,6 @@
 use reqwest::blocking::{Client as HttpClient, Response};
 use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, REFERER, USER_AGENT,
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, REFERER, RETRY_AFTER, USER_AGENT,
 };
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
@@ -102,9 +102,19 @@ impl Http {
             if let Some(referer) = url_referer(url.as_str()) {
                 req = req.header(REFERER, referer);
             }
-            let resp = req.send().map_err(net)?;
-            if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE && attempt < 2 {
-                std::thread::sleep(Duration::from_millis(750 * (attempt + 1)));
+            let resp = match req.send() {
+                Ok(response) => response,
+                Err(error)
+                    if attempt < MAX_RETRIES && (error.is_timeout() || error.is_connect()) =>
+                {
+                    std::thread::sleep(backoff_delay(attempt));
+                    continue;
+                }
+                Err(error) => return Err(net(error)),
+            };
+            if let Some(wait) = retry_delay(resp.status().as_u16(), resp.headers(), attempt) {
+                drop(resp);
+                std::thread::sleep(wait);
                 continue;
             }
             return self.finish(resp);
@@ -170,6 +180,85 @@ impl Http {
     }
 }
 
+const MAX_RETRIES: usize = 2;
+
+fn retry_delay(status: u16, headers: &HeaderMap, attempt: usize) -> Option<Duration> {
+    if attempt >= MAX_RETRIES || !matches!(status, 429 | 500 | 502 | 503 | 504) {
+        return None;
+    }
+
+    let retry_after = headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_retry_after);
+    let delay = retry_after.unwrap_or_else(|| backoff_delay(attempt));
+    (delay <= Duration::from_secs(30)).then_some(delay)
+}
+
+fn backoff_delay(attempt: usize) -> Duration {
+    Duration::from_millis(400u64.saturating_mul(1 << attempt))
+}
+
+fn parse_retry_after(value: &str) -> Option<Duration> {
+    if let Ok(seconds) = value.trim().parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let mut parts = value.split_whitespace();
+    let _weekday = parts.next()?;
+    let day = parts.next()?.parse::<u32>().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year = parts.next()?.parse::<i64>().ok()?;
+    let mut time = parts.next()?.split(':');
+    let hour = time.next()?.parse::<i64>().ok()?;
+    let minute = time.next()?.parse::<i64>().ok()?;
+    let second = time.next()?.parse::<i64>().ok()?;
+    let days_in_month = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if parts.next()? != "GMT"
+        || day == 0
+        || day > days_in_month
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+
+    let adjusted_year = year - i64::from(month <= 2);
+    let era = adjusted_year.div_euclid(400);
+    let year_of_era = adjusted_year - era * 400;
+    let shifted_month = i64::from(month) + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days_since_epoch = era * 146_097 + day_of_era - 719_468;
+    let timestamp = days_since_epoch * 86_400 + hour * 3_600 + minute * 60 + second;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    Some(Duration::from_secs(
+        timestamp.saturating_sub(now).max(0) as u64
+    ))
+}
+
 fn net(err: reqwest::Error) -> CoreError {
     CoreError::Network {
         msg: err.to_string(),
@@ -206,7 +295,9 @@ fn url_referer(url: &str) -> Option<HeaderValue> {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_site_url, Http};
+    use super::{parse_retry_after, retry_delay, validate_site_url, Http};
+    use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+    use std::time::Duration;
 
     #[test]
     fn accepts_only_https_site_urls() {
@@ -233,5 +324,36 @@ mod tests {
 
         http.clear_cookies();
         assert!(http.export_cookies().is_empty());
+    }
+
+    #[test]
+    fn retries_transient_statuses_with_bounded_exponential_backoff() {
+        assert_eq!(
+            retry_delay(503, &HeaderMap::new(), 0),
+            Some(Duration::from_millis(400))
+        );
+        assert_eq!(
+            retry_delay(503, &HeaderMap::new(), 1),
+            Some(Duration::from_millis(800))
+        );
+        assert_eq!(retry_delay(503, &HeaderMap::new(), 2), None);
+        assert_eq!(retry_delay(404, &HeaderMap::new(), 0), None);
+        assert_eq!(
+            retry_delay(429, &HeaderMap::new(), 0),
+            Some(Duration::from_millis(400))
+        );
+    }
+
+    #[test]
+    fn honors_retry_after_seconds_and_http_dates() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("12"));
+        assert_eq!(retry_delay(429, &headers, 0), Some(Duration::from_secs(12)));
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("120"));
+        assert_eq!(retry_delay(429, &headers, 0), None);
+        assert_eq!(parse_retry_after("2"), Some(Duration::from_secs(2)));
+        assert!(parse_retry_after("Wed, 21 Oct 2037 07:28:00 GMT").is_some());
+        assert_eq!(parse_retry_after("Wed, 31 Feb 2037 07:28:00 GMT"), None);
+        assert_eq!(parse_retry_after("invalid"), None);
     }
 }

@@ -78,9 +78,18 @@ pub fn parse_detail(html: &str, path: &str) -> Result<MovieDetail, CoreError> {
     let poster = doc
         .select(&Selector::parse("div.b-sidecover img").unwrap())
         .next()
-        .and_then(|e| e.value().attr("src"))
-        .unwrap_or_default()
-        .to_string();
+        .and_then(|image| {
+            ["data-src", "data-original", "data-lazy-src", "src"]
+                .iter()
+                .filter_map(|attribute| image.value().attr(attribute))
+                .find(|url| {
+                    !url.trim().is_empty()
+                        && !url.starts_with("data:image/")
+                        && !url.ends_with("blank.gif")
+                })
+        })
+        .map(normalize_path)
+        .unwrap_or_default();
 
     let rows = info_rows(&doc);
     let mut info_parts: Vec<String> = Vec::new();
@@ -107,6 +116,7 @@ pub fn parse_detail(html: &str, path: &str) -> Result<MovieDetail, CoreError> {
         .unwrap_or_default();
 
     let mut translators = Vec::new();
+    let premium_marker = Selector::parse(".b-prem_translator, .b-prem-icon, .premium-icon").ok();
     if let Ok(sel) = Selector::parse("li.b-translator__item") {
         for item in doc.select(&sel) {
             let id = item
@@ -119,10 +129,18 @@ pub fn parse_detail(html: &str, path: &str) -> Result<MovieDetail, CoreError> {
             }
             let name = item.text().collect::<String>().trim().to_string();
             let classes: Vec<&str> = item.value().classes().collect();
+            let premium = classes.contains(&"b-prem_translator")
+                || premium_marker
+                    .as_ref()
+                    .is_some_and(|marker| item.select(marker).next().is_some())
+                || item
+                    .value()
+                    .attr("data-premium")
+                    .is_some_and(|value| value == "1" || value == "true");
             translators.push(Translator {
                 id,
                 name,
-                premium: classes.contains(&"b-prem_translator"),
+                premium,
                 active: classes.contains(&"active"),
             });
         }
@@ -460,6 +478,7 @@ mod tests {
                 <li class="b-simple_episode__item" data-season_id="1" data-episode_id="12">Серия 2</li>
             </ul>
             <li class="b-translator__item active" data-translator_id="5">Озвучка</li>
+            <li class="b-translator__item b-prem_translator" data-translator_id="6">Премиум-озвучка</li>
             <script>initCDNSeriesEvents(77, 5, 1, 11)</script>
         "#;
         let detail = parse_detail(html, "/series/test/").expect("detail model");
@@ -477,5 +496,8 @@ mod tests {
         assert_eq!(detail.default_episode, "11");
         assert_eq!(detail.seasons[0].title, "Первый сезон");
         assert_eq!(detail.seasons[0].episodes.len(), 2);
+        assert_eq!(detail.translators.len(), 2);
+        assert!(!detail.translators[0].premium);
+        assert!(detail.translators[1].premium);
     }
 }

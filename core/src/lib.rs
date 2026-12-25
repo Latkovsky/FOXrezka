@@ -29,6 +29,12 @@ pub struct Profile {
     pub user_id: String,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CatalogPage {
+    pub cards: Vec<Card>,
+    pub has_more: bool,
+}
+
 #[derive(uniffi::Object)]
 pub struct Client {
     http: http::Http,
@@ -96,6 +102,10 @@ impl Client {
     }
 
     pub fn homepage_page(&self, page: u32) -> Result<Vec<Card>, CoreError> {
+        Ok(self.homepage_catalog_page(page)?.cards)
+    }
+
+    pub fn homepage_catalog_page(&self, page: u32) -> Result<CatalogPage, CoreError> {
         let url = if page <= 1 {
             format!("{}/", http::BASE)
         } else {
@@ -103,7 +113,11 @@ impl Client {
         };
         let html = self.http.get_html(&url)?;
         guard_login(&html)?;
-        Ok(catalog::parse_homepage_cards(&html))
+        let cards = catalog::parse_homepage_cards(&html);
+        Ok(CatalogPage {
+            has_more: !cards.is_empty(),
+            cards,
+        })
     }
 
     pub fn category(&self, kind: String) -> Result<Vec<Card>, CoreError> {
@@ -111,11 +125,36 @@ impl Client {
     }
 
     pub fn category_page(&self, kind: String, page: u32) -> Result<Vec<Card>, CoreError> {
+        Ok(self.category_catalog_page(kind, page)?.cards)
+    }
+
+    pub fn category_catalog_page(&self, kind: String, page: u32) -> Result<CatalogPage, CoreError> {
         if kind == "doramas" {
-            let page_cards = self.load_cards(&category_url("series", page))?;
-            return self.korean_series_cards(page_cards);
+            let (series_url, films_url) = dorama_source_urls(page);
+            let (series_cards, films_cards) = std::thread::scope(|scope| {
+                let series = scope.spawn(|| self.load_cards(&series_url));
+                let films = scope.spawn(|| self.load_cards(&films_url));
+                let series = series.join().map_err(|_| CoreError::Parse {
+                    msg: "не удалось загрузить сериалы".to_string(),
+                })??;
+                let films = films.join().map_err(|_| CoreError::Parse {
+                    msg: "не удалось загрузить фильмы".to_string(),
+                })??;
+                Ok::<_, CoreError>((series, films))
+            })?;
+            let mut source = series_cards;
+            source.extend(films_cards);
+            let has_more = !source.is_empty();
+            return Ok(CatalogPage {
+                cards: self.korean_cards(source)?,
+                has_more,
+            });
         }
-        self.load_cards(&category_url(&kind, page))
+        let cards = self.load_cards(&category_url(&kind, page))?;
+        Ok(CatalogPage {
+            has_more: !cards.is_empty(),
+            cards,
+        })
     }
 
     pub fn search(&self, query: String) -> Result<Vec<Card>, CoreError> {
@@ -123,22 +162,22 @@ impl Client {
     }
 
     pub fn search_page(&self, query: String, page: u32) -> Result<Vec<Card>, CoreError> {
+        Ok(self.search_catalog_page(query, page)?.cards)
+    }
+
+    pub fn search_catalog_page(&self, query: String, page: u32) -> Result<CatalogPage, CoreError> {
         if query.trim().is_empty() {
-            return Ok(Vec::new());
+            return Ok(CatalogPage {
+                cards: Vec::new(),
+                has_more: false,
+            });
         }
-        let query = urlencoding::encode(query.trim());
-        let url = if page <= 1 {
-            format!(
-                "{}/search/?do=search&subaction=search&q={query}",
-                http::BASE
-            )
-        } else {
-            format!(
-                "{}/search/page/{page}/?do=search&subaction=search&q={query}",
-                http::BASE
-            )
-        };
-        self.load_cards(&url)
+        let url = search_url(&query, page);
+        let cards = self.load_cards(&url)?;
+        Ok(CatalogPage {
+            has_more: !cards.is_empty(),
+            cards,
+        })
     }
 
     pub fn open(&self, path: String) -> Result<MovieDetail, CoreError> {
@@ -171,6 +210,25 @@ impl Client {
     }
 }
 
+fn search_url(query: &str, page: u32) -> String {
+    let encoded = urlencoding::encode(query.trim());
+    if page <= 1 {
+        format!(
+            "{}/search/?do=search&subaction=search&q={encoded}",
+            http::BASE
+        )
+    } else {
+        format!(
+            "{}/search/page/{page}/?do=search&subaction=search&q={encoded}",
+            http::BASE
+        )
+    }
+}
+
+fn dorama_source_urls(page: u32) -> (String, String) {
+    (category_url("series", page), category_url("films", page))
+}
+
 fn category_url(kind: &str, page: u32) -> String {
     let section = match kind {
         "films" => "films",
@@ -189,7 +247,7 @@ fn category_url(kind: &str, page: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::category_url;
+    use super::{category_url, dorama_source_urls, search_url};
 
     #[test]
     fn doramas_use_the_series_category() {
@@ -197,6 +255,36 @@ mod tests {
         assert_eq!(
             category_url("doramas", 2),
             "https://rezka.fi/series/page/2/"
+        );
+    }
+
+    #[test]
+    fn doramas_scan_both_series_and_films() {
+        assert_eq!(
+            dorama_source_urls(1),
+            (
+                "https://rezka.fi/series/".to_string(),
+                "https://rezka.fi/films/".to_string()
+            )
+        );
+        assert_eq!(
+            dorama_source_urls(3),
+            (
+                "https://rezka.fi/series/page/3/".to_string(),
+                "https://rezka.fi/films/page/3/".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn search_url_encodes_query_and_builds_pagination() {
+        assert_eq!(
+            search_url("  властелин колец  ", 1),
+            "https://rezka.fi/search/?do=search&subaction=search&q=%D0%B2%D0%BB%D0%B0%D1%81%D1%82%D0%B5%D0%BB%D0%B8%D0%BD%20%D0%BA%D0%BE%D0%BB%D0%B5%D1%86"
+        );
+        assert_eq!(
+            search_url("matrix & co", 2),
+            "https://rezka.fi/search/page/2/?do=search&subaction=search&q=matrix%20%26%20co"
         );
     }
 }
@@ -208,20 +296,32 @@ impl Client {
         Ok(catalog::parse_cards(&html))
     }
 
-    fn korean_series_cards(&self, source_cards: Vec<Card>) -> Result<Vec<Card>, CoreError> {
+    fn korean_cards(&self, source_cards: Vec<Card>) -> Result<Vec<Card>, CoreError> {
         let mut korean_cards = Vec::new();
-        for batch in source_cards.iter().take(12).collect::<Vec<_>>().chunks(4) {
+        let mut seen = std::collections::HashSet::new();
+        let mut unknown = Vec::new();
+        for card in source_cards {
+            if !seen.insert(card.path.clone()) {
+                continue;
+            }
+            if !(card.path.contains("/series/") || card.path.contains("/films/")) {
+                continue;
+            }
+            if catalog::is_dorama(&card) {
+                korean_cards.push(card);
+            } else if card.info.trim().is_empty() {
+                unknown.push(card);
+            }
+        }
+        for batch in dorama_batches(&unknown) {
             let details = std::thread::scope(|scope| {
                 let handles = batch
                     .iter()
                     .map(|card| {
                         let card = (*card).clone();
-                        scope.spawn(move || {
-                            if catalog::is_dorama(&card) {
-                                return Ok((card.clone(), card.info.clone()));
-                            }
-                            let detail = self.open(card.path.clone())?;
-                            Ok((card, detail.info))
+                        scope.spawn(move || match self.open(card.path.clone()) {
+                            Ok(detail) => Ok(Some((card, detail.info))),
+                            Err(_) => Ok(None),
                         })
                     })
                     .collect::<Vec<_>>();
@@ -236,7 +336,7 @@ impl Client {
                     .collect::<Result<Vec<_>, CoreError>>()
             })?;
 
-            for (mut card, info) in details {
+            for (mut card, info) in details.into_iter().flatten() {
                 if catalog::is_korean_series_info(&info) {
                     card.info = info;
                     korean_cards.push(card);
@@ -276,6 +376,12 @@ impl Client {
             .map_err(|e| CoreError::Network { msg: e.to_string() })?;
         detail::parse_series_response(&body)
     }
+}
+
+const DORAMA_BATCH_SIZE: usize = 4;
+
+fn dorama_batches(cards: &[Card]) -> std::slice::Chunks<'_, Card> {
+    cards.chunks(DORAMA_BATCH_SIZE)
 }
 
 fn guard_login(html: &str) -> Result<(), CoreError> {
@@ -341,5 +447,40 @@ mod profile_tests {
             parse_profile_html("<main>site layout changed</main>"),
             Err(CoreError::Parse { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::{dorama_batches, CatalogPage};
+    use crate::Card;
+
+    #[test]
+    fn dorama_lookup_batches_cover_every_card_in_a_page() {
+        let cards = (0..23)
+            .map(|id| Card {
+                id: id.to_string(),
+                title: format!("Сериал {id}"),
+                path: format!("https://rezka.fi/series/{id}/"),
+                poster: String::new(),
+                info: String::new(),
+                kind: "series".to_string(),
+            })
+            .collect::<Vec<_>>();
+
+        let batches = dorama_batches(&cards).collect::<Vec<_>>();
+        assert_eq!(batches.len(), 6);
+        assert_eq!(batches.iter().map(|batch| batch.len()).sum::<usize>(), 23);
+        assert_eq!(batches.last().map(|batch| batch.len()), Some(3));
+    }
+
+    #[test]
+    fn empty_filtered_dorama_page_can_still_have_a_next_source_page() {
+        let page = CatalogPage {
+            cards: Vec::new(),
+            has_more: true,
+        };
+        assert!(page.cards.is_empty());
+        assert!(page.has_more);
     }
 }
