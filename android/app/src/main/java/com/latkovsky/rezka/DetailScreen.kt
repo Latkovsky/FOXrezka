@@ -69,6 +69,7 @@ internal fun DetailScreen(
     resumeItem: WatchedItem?,
     watchStatus: WatchStatus?,
     isFavorite: Boolean,
+    newEpisodeCount: Int,
     busy: Boolean,
     premiumVoiceoversEnabled: Boolean,
     onBack: () -> Unit,
@@ -136,17 +137,10 @@ internal fun DetailScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
-                }
-                IconButton(onClick = onToggleFavorite) {
-                    Icon(
-                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (isFavorite) "Убрать из избранного" else "В избранное",
-                        tint = if (isFavorite) Accent else TextPrimary,
-                    )
                 }
             }
 
@@ -170,7 +164,7 @@ internal fun DetailScreen(
                         modifier = Modifier.fillMaxSize(),
                         widthPx = 720,
                         heightPx = 1080,
-                        contentScale = ContentScale.Fit,
+                        contentScale = ContentScale.Crop,
                     )
                 }
             }
@@ -299,6 +293,38 @@ internal fun DetailScreen(
                     }
                 }
                 Spacer(Modifier.height(24.dp))
+            }
+
+            if (newEpisodeCount > 0 && detail.seasons.isNotEmpty()) {
+                val latestSeason = detail.seasons.lastOrNull { it.episodes.isNotEmpty() }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    FoxDivider()
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Новые серии: +$newEpisodeCount",
+                            color = Accent,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (latestSeason != null) {
+                            FoxOutlineButton(
+                                text = "К последней",
+                                onClick = {
+                                    season = latestSeason.id
+                                    episode = latestSeason.episodes.last().episodeId
+                                },
+                                tint = Accent,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
 
             if (detail.seasons.isNotEmpty()) {

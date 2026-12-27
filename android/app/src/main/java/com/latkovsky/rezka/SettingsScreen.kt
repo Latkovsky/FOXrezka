@@ -114,6 +114,15 @@ internal fun SettingsScreen(
             Modifier
                 .fillMaxWidth()
                 .clickable(enabled = !checkingUpdate) {
+                    val prefs = context.getSharedPreferences(
+                        APP_PREFERENCES_NAME,
+                        android.content.Context.MODE_PRIVATE,
+                    )
+                    if (!shouldCheckForUpdates(prefs)) {
+                        updateMessage = "Проверка выполняется не чаще одного раза за 12 часов."
+                        return@clickable
+                    }
+                    recordUpdateCheck(prefs)
                     checkingUpdate = true
                     updateMessage = "Проверяю GitHub Releases…"
                     scope.launch {

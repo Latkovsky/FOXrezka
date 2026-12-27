@@ -97,6 +97,8 @@ internal fun HomeScreen(
     recent: List<WatchedItem>,
     favorites: List<FavoriteItem>,
     watchItems: List<WatchListItem>,
+    checkingSeriesUpdates: Boolean,
+    onCheckSeriesUpdates: () -> Unit,
     onWatchStatusChange: (String, WatchStatus?) -> Unit,
     premiumVoiceoversEnabled: Boolean,
     onPremiumVoiceoversChange: (Boolean) -> Unit,
@@ -496,6 +498,8 @@ internal fun HomeScreen(
                         recent = recent,
                         favorites = favorites,
                         watchItems = watchItems,
+                        checkingSeriesUpdates = checkingSeriesUpdates,
+                        onCheckSeriesUpdates = onCheckSeriesUpdates,
                         selectedWatchStatusName = selectedWatchStatusName,
                         onSelectWatchStatus = { status ->
                             selectedWatchStatusName = status.name
@@ -942,6 +946,8 @@ private fun ProfileTab(
     recent: List<WatchedItem>,
     favorites: List<FavoriteItem>,
     watchItems: List<WatchListItem>,
+    checkingSeriesUpdates: Boolean,
+    onCheckSeriesUpdates: () -> Unit,
     selectedWatchStatusName: String,
     onSelectWatchStatus: (WatchStatus) -> Unit,
     statusTabBounds: MutableMap<WatchStatus, Rect>,
@@ -1048,6 +1054,29 @@ private fun ProfileTab(
                                 .background(if (active) Accent else Color.Transparent),
                         )
                     }
+                }
+            }
+        }
+        if (selectedWatchStatus == WatchStatus.WATCHING) {
+            item(key = "series-update-check") {
+                val newCount = statusItems.sumOf(::newEpisodeCount)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        if (newCount > 0) "Новых серий: $newCount" else "Проверить новые серии",
+                        color = if (newCount > 0) Accent else TextDim,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FoxOutlineButton(
+                        text = if (checkingSeriesUpdates) "Проверяем…" else "Проверить",
+                        onClick = onCheckSeriesUpdates,
+                        enabled = !checkingSeriesUpdates,
+                        icon = if (checkingSeriesUpdates) null else Icons.Default.Refresh,
+                    )
                 }
             }
         }
@@ -1164,6 +1193,16 @@ private fun ProfileTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val newEpisodes = newEpisodeCount(item)
+                            if (newEpisodes > 0) {
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    "+$newEpisodes новых серий",
+                                    color = Accent,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }

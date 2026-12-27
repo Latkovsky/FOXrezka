@@ -5,9 +5,9 @@ mod detail;
 mod http;
 
 use regex::Regex;
-use std::sync::Arc;
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use catalog::Card;
 pub use detail::{Episode, MovieDetail, Quality, Season, StreamSet, Translator};
@@ -38,6 +38,36 @@ pub struct CatalogPage {
 #[derive(uniffi::Object)]
 pub struct Client {
     http: http::Http,
+    dorama_cache: Mutex<DoramaCache>,
+}
+
+#[derive(Default)]
+struct DoramaCache {
+    entries: HashMap<String, (Option<String>, Instant)>,
+}
+
+impl DoramaCache {
+    fn get(&self, path: &str) -> Option<Option<String>> {
+        self.entries.get(path).and_then(|(info, checked_at)| {
+            (checked_at.elapsed() < DORAMA_CACHE_TTL).then(|| info.clone())
+        })
+    }
+
+    fn insert(&mut self, path: String, info: Option<String>) {
+        self.entries
+            .retain(|_, (_, checked_at)| checked_at.elapsed() < DORAMA_CACHE_TTL);
+        if self.entries.len() >= DORAMA_CACHE_MAX_ENTRIES {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, checked_at))| *checked_at)
+                .map(|(path, _)| path.clone())
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(path, (info, Instant::now()));
+    }
 }
 
 #[uniffi::export]
@@ -46,6 +76,7 @@ impl Client {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             http: http::Http::new(),
+            dorama_cache: Mutex::new(DoramaCache::default()),
         })
     }
 
@@ -194,6 +225,14 @@ impl Client {
         season_id: String,
         episode_id: String,
     ) -> Result<StreamSet, CoreError> {
+        // The series endpoint uses session-bound page values (including `favs`).
+        // Refresh them for every playback request so switching voice/episode in
+        // the player does not reuse values captured when the detail page opened.
+        let detail = if detail.is_series {
+            self.open(detail.path.clone())?
+        } else {
+            detail
+        };
         let raw = if detail.is_series {
             self.series_streams(&detail, &translator_id, &season_id, &episode_id)?
         } else {
@@ -297,49 +336,60 @@ impl Client {
     }
 
     fn korean_cards(&self, source_cards: Vec<Card>) -> Result<Vec<Card>, CoreError> {
-        let mut korean_cards = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut unknown = Vec::new();
-        for card in source_cards {
-            if !seen.insert(card.path.clone()) {
-                continue;
-            }
-            if !(card.path.contains("/series/") || card.path.contains("/films/")) {
-                continue;
-            }
-            if catalog::is_dorama(&card) {
-                korean_cards.push(card);
-            } else if card.info.trim().is_empty() {
-                unknown.push(card);
+        let (mut korean_cards, unknown) = split_dorama_candidates(source_cards);
+        let mut to_check = Vec::new();
+        {
+            let cache = self
+                .dorama_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for card in unknown {
+                match cache.get(&card.path) {
+                    Some(Some(info)) => {
+                        let mut card = card;
+                        card.info = info;
+                        korean_cards.push(card);
+                    }
+                    Some(None) => {}
+                    None => to_check.push(card),
+                }
             }
         }
-        for batch in dorama_batches(&unknown) {
-            let details = std::thread::scope(|scope| {
+
+        for batch in dorama_batches(&to_check) {
+            let checked = std::thread::scope(|scope| {
                 let handles = batch
                     .iter()
                     .map(|card| {
-                        let card = (*card).clone();
-                        scope.spawn(move || match self.open(card.path.clone()) {
-                            Ok(detail) => Ok(Some((card, detail.info))),
-                            Err(_) => Ok(None),
+                        let card = card.clone();
+                        let path = card.path.clone();
+                        scope.spawn(move || {
+                            let info = self.open(path).ok().map(|detail| detail.info);
+                            (card, info)
                         })
                     })
                     .collect::<Vec<_>>();
 
                 handles
                     .into_iter()
-                    .map(|handle| {
-                        handle.join().map_err(|_| CoreError::Parse {
-                            msg: "не удалось проверить страну сериала".to_string(),
-                        })?
-                    })
-                    .collect::<Result<Vec<_>, CoreError>>()
-            })?;
+                    .filter_map(|handle| handle.join().ok())
+                    .collect::<Vec<_>>()
+            });
 
-            for (mut card, info) in details.into_iter().flatten() {
-                if catalog::is_korean_series_info(&info) {
-                    card.info = info;
-                    korean_cards.push(card);
+            let mut cache = self
+                .dorama_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (mut card, info) in checked {
+                match info {
+                    Some(info) if catalog::is_korean_series_info(&info) => {
+                        cache.insert(card.path.clone(), Some(info.clone()));
+                        card.info = info;
+                        korean_cards.push(card);
+                    }
+                    Some(_) => cache.insert(card.path.clone(), None),
+                    // Network failures are left uncached so a later request can retry.
+                    None => {}
                 }
             }
         }
@@ -378,10 +428,32 @@ impl Client {
     }
 }
 
-const DORAMA_BATCH_SIZE: usize = 4;
+const DORAMA_BATCH_SIZE: usize = 8;
+const DORAMA_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const DORAMA_CACHE_MAX_ENTRIES: usize = 2_000;
 
 fn dorama_batches(cards: &[Card]) -> std::slice::Chunks<'_, Card> {
     cards.chunks(DORAMA_BATCH_SIZE)
+}
+
+fn split_dorama_candidates(source_cards: Vec<Card>) -> (Vec<Card>, Vec<Card>) {
+    let mut korean = Vec::new();
+    let mut unknown = Vec::new();
+    let mut seen = HashSet::new();
+    for card in source_cards {
+        if !seen.insert(card.path.clone()) {
+            continue;
+        }
+        if !(card.path.contains("/series/") || card.path.contains("/films/")) {
+            continue;
+        }
+        if catalog::is_dorama(&card) {
+            korean.push(card);
+        } else if card.info.trim().is_empty() {
+            unknown.push(card);
+        }
+    }
+    (korean, unknown)
 }
 
 fn guard_login(html: &str) -> Result<(), CoreError> {
@@ -469,9 +541,9 @@ mod pagination_tests {
             .collect::<Vec<_>>();
 
         let batches = dorama_batches(&cards).collect::<Vec<_>>();
-        assert_eq!(batches.len(), 6);
+        assert_eq!(batches.len(), 3);
         assert_eq!(batches.iter().map(|batch| batch.len()).sum::<usize>(), 23);
-        assert_eq!(batches.last().map(|batch| batch.len()), Some(3));
+        assert_eq!(batches.last().map(|batch| batch.len()), Some(7));
     }
 
     #[test]

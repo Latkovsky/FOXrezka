@@ -1,6 +1,7 @@
 package com.latkovsky.rezka
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
@@ -48,6 +49,9 @@ import com.latkovsky.rezka.core.CoreException
 import com.latkovsky.rezka.core.MovieDetail
 import com.latkovsky.rezka.core.StreamSet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,7 +63,7 @@ object Core {
     val client: Client by lazy { Client() }
 }
 
-private const val PREFS = "rezka"
+private const val PREFS = APP_PREFERENCES_NAME
 private const val RECENT_KEY = "recently_watched"
 private const val HOME_CACHE_KEY = "homepage_series"
 private const val HOME_NEXT_PAGE_KEY = "homepage_next_page"
@@ -70,7 +74,11 @@ internal const val HOME_SCROLL_KEY = "home_scroll"
 
 private sealed interface Screen {
     data object Home : Screen
-    data class Detail(val detail: MovieDetail, val resumeItem: WatchedItem? = null) : Screen
+    data class Detail(
+        val detail: MovieDetail,
+        val resumeItem: WatchedItem? = null,
+        val newEpisodesAtOpen: Int = 0,
+    ) : Screen
     data class Play(val args: PlayerArgs) : Screen
 }
 
@@ -117,6 +125,8 @@ internal data class WatchListItem(
     val poster: String,
     val info: String,
     val status: WatchStatus,
+    val latestEpisodeCount: Int = 0,
+    val seenEpisodeCount: Int = 0,
 )
 
 internal data class CatalogSnapshot(
@@ -127,6 +137,7 @@ internal data class CatalogSnapshot(
 
 private const val FAVORITES_KEY = "favorites"
 private const val WATCH_LIST_KEY = "watch_list"
+private const val LAST_SERIES_UPDATE_CHECK_KEY = "last_series_update_check"
 private const val COMPLETED_SERIES_KEY = "completed_series_episodes"
 private const val PREMIUM_VOICEOVERS_KEY = "premium_voiceovers_enabled"
 private const val ENCRYPTED_COOKIES_KEY = "cookies_encrypted"
@@ -150,6 +161,8 @@ private fun loadWatchList(prefs: android.content.SharedPreferences): List<WatchL
                             poster = item.optString("poster"),
                             info = item.optString("info"),
                             status = status,
+                            latestEpisodeCount = item.optInt("latestEpisodeCount"),
+                            seenEpisodeCount = item.optInt("seenEpisodeCount"),
                         ),
                     )
                 }
@@ -169,7 +182,9 @@ private fun saveWatchList(
                 .put("title", item.title)
                 .put("poster", item.poster)
                 .put("info", item.info)
-                .put("status", item.status.name),
+                .put("status", item.status.name)
+                .put("latestEpisodeCount", item.latestEpisodeCount)
+                .put("seenEpisodeCount", item.seenEpisodeCount),
         )
     }
     prefs.edit().putString(WATCH_LIST_KEY, json.toString()).apply()
@@ -478,6 +493,7 @@ fun App() {
     var recent by remember { mutableStateOf(loadRecent(prefs)) }
     var favorites by remember { mutableStateOf(loadFavorites(prefs)) }
     var watchItems by remember { mutableStateOf(loadWatchList(prefs)) }
+    var checkingSeriesUpdates by remember { mutableStateOf(false) }
     var cachedHome by remember { mutableStateOf(loadCachedHomepage(prefs)) }
     var cachedHomeNextPage by remember {
         mutableIntStateOf(prefs.getInt(HOME_NEXT_PAGE_KEY, 2).coerceAtLeast(2))
@@ -501,6 +517,55 @@ fun App() {
     var downloadedUpdateApk by remember { mutableStateOf<File?>(null) }
     var updateActionRunning by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
+    var showExitConfirmation by remember { mutableStateOf(false) }
+
+    suspend fun checkSeriesUpdates(force: Boolean = false) {
+        if (checkingSeriesUpdates) return
+        val now = System.currentTimeMillis()
+        val lastCheck = prefs.getLong(LAST_SERIES_UPDATE_CHECK_KEY, 0L)
+        if (!force && !shouldCheckSeriesUpdates(lastCheck, now)) return
+        val tracked = watchItems.filter { it.status == WatchStatus.WATCHING }
+        if (tracked.isEmpty()) {
+            prefs.edit().putLong(LAST_SERIES_UPDATE_CHECK_KEY, now).apply()
+            return
+        }
+
+        checkingSeriesUpdates = true
+        try {
+            val results = withContext(Dispatchers.IO) {
+                tracked.chunked(4).flatMap { batch ->
+                    coroutineScope {
+                        batch.map { item ->
+                            async {
+                                item.path to runCatching { Core.client.open(item.path) }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            var updated = watchItems
+            results.forEach { (path, result) ->
+                result.getOrNull()?.takeIf { it.isSeries }?.let { detail ->
+                    updated = updateTrackedEpisodeCount(
+                        updated,
+                        path,
+                        detail.episodeCount.toInt(),
+                    )
+                }
+            }
+            if (updated != watchItems) {
+                watchItems = updated
+                saveWatchList(prefs, updated)
+            }
+            prefs.edit().putLong(LAST_SERIES_UPDATE_CHECK_KEY, now).apply()
+        } finally {
+            checkingSeriesUpdates = false
+        }
+    }
+
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) checkSeriesUpdates()
+    }
 
     LaunchedEffect(Unit) {
         val savedCookies = withContext(Dispatchers.IO) {
@@ -535,6 +600,8 @@ fun App() {
     }
 
     LaunchedEffect(Unit) {
+        if (!shouldCheckForUpdates(prefs)) return@LaunchedEffect
+        recordUpdateCheck(prefs)
         val result = withContext(Dispatchers.IO) {
             runCatching { fetchLatestUpdate(BuildConfig.VERSION_NAME) }
         }
@@ -543,6 +610,10 @@ fun App() {
         }.onFailure {
             updateMessage = "Не удалось автоматически проверить обновления: ${it.message}"
         }
+    }
+
+    BackHandler(enabled = screen == Screen.Home && !showExitConfirmation) {
+        showExitConfirmation = true
     }
 
     fun persistSession(profileEmail: String) {
@@ -574,7 +645,15 @@ fun App() {
             }
             busy = false
             result
-                .onSuccess { screen = Screen.Detail(it, resumeItem) }
+                .onSuccess { detail ->
+                    val tracked = watchItems.firstOrNull { it.path == detail.path }
+                    val newEpisodes = tracked?.let(::newEpisodeCount) ?: 0
+                    if (newEpisodes > 0) {
+                        watchItems = markTrackedEpisodesSeen(watchItems, detail.path)
+                        saveWatchList(prefs, watchItems)
+                    }
+                    screen = Screen.Detail(detail, resumeItem, newEpisodes)
+                }
                 .onFailure {
                     error = it.userMessage()
                     errorRetry = { openDetail(path, resumeItem) }
@@ -594,6 +673,8 @@ fun App() {
             poster = detail.poster,
             info = detail.info,
             status = status,
+            latestEpisodeCount = detail.episodeCount.toInt(),
+            seenEpisodeCount = detail.episodeCount.toInt(),
         )
         watchItems = listOf(item) + watchItems.filterNot { it.path == detail.path }
         saveWatchList(prefs, watchItems)
@@ -700,6 +781,10 @@ fun App() {
                         recent = recent,
                         favorites = favorites,
                         watchItems = watchItems,
+                        checkingSeriesUpdates = checkingSeriesUpdates,
+                        onCheckSeriesUpdates = {
+                            scope.launch { checkSeriesUpdates(force = true) }
+                        },
                         premiumVoiceoversEnabled = premiumVoiceoversEnabled,
                         onPremiumVoiceoversChange = { enabled ->
                             premiumVoiceoversEnabled = enabled
@@ -744,6 +829,9 @@ fun App() {
                         onDestinationSelected = {
                             selectedDestination = it
                             prefs.edit().putInt(LAST_DESTINATION_KEY, it).apply()
+                            if (it == 2) {
+                                scope.launch { checkSeriesUpdates() }
+                            }
                         },
                         onContinue = { watched -> openDetail(watched.path, watched) },
                         onLogout = {
@@ -761,6 +849,7 @@ fun App() {
                         resumeItem = current.resumeItem,
                         watchStatus = watchItems.firstOrNull { it.path == current.detail.path }?.status,
                         isFavorite = favorites.any { it.path == current.detail.path },
+                        newEpisodeCount = current.newEpisodesAtOpen,
                         busy = busy,
                         premiumVoiceoversEnabled = premiumVoiceoversEnabled,
                         onBack = { screen = Screen.Home },
@@ -998,6 +1087,35 @@ fun App() {
             }
         }
     }
+
+    if (showExitConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmation = false },
+            title = { Text("Выйти из приложения?") },
+            text = { Text("Вы действительно хотите закрыть FOXrezka?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitConfirmation = false
+                        context.findActivity()?.finish()
+                    },
+                ) {
+                    Text("Выйти")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitConfirmation = false }) {
+                    Text("Остаться")
+                }
+            },
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun buildSubtitle(
