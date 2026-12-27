@@ -16,8 +16,6 @@
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)
 ![Rust](https://img.shields.io/badge/Core-Rust-orange?logo=rust&logoColor=white)
-[![Последний релиз](https://img.shields.io/github/v/release/Latkovsky/FOXrezka?display_name=tag&sort=semver&label=релиз)](https://github.com/Latkovsky/FOXrezka/releases/latest)
-[![Загрузки](https://img.shields.io/github/downloads/Latkovsky/FOXrezka/total?label=загрузки)](https://github.com/Latkovsky/FOXrezka/releases)
 </div>
 
 ---
@@ -32,16 +30,6 @@
 | **Профиль** | История, продолжение просмотра, избранное и списки «Смотрю», «В планах», «Просмотрено» и «Заброшено». |
 | **Обновления** | Проверка новых версий через GitHub Releases не чаще одного раза за 12 часов. |
 | **Стабильность** | Подтверждение выхода, повторные сетевые запросы и кэширование фильтрации дорам. |
-
-## Последняя версия
-
-**1.16.001** · [скачать APK](https://github.com/Latkovsky/FOXrezka/releases/tag/1.16.001)
-
-- исправлена смена озвучки в плеере для сериалов;
-- добавлено подтверждение выхода из приложения;
-- ускорена загрузка раздела дорам;
-- добавлено отслеживание новых серий в списке «Смотрю»;
-- обновлён экран деталей и отображение постеров.
 
 ## Установка
 
